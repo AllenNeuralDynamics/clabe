@@ -145,7 +145,7 @@ plus the commit (`0.18.0rc8+g82d2107…`). The newest 100 are kept.
 - An experiment pins one with the wheel's URL in `[tool.uv.sources]`. `--lock` then installs the same wheel,
   without asking GitHub.
 - The installer's `-Commit`, and its `-Lock` on such a repository, also install that build as the `clabe` command.
-- `--package "aind-clabe[frontend,otel] @ <wheel URL>"` installs a build without asking GitHub (as Shush does), in
+- `--package "aind-clabe[frontend,otel] @ <wheel URL>"` installs a build without asking GitHub, in
   the same `git-<commit>` environment.
 
 ## Over SSH
