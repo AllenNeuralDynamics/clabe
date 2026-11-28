@@ -129,6 +129,18 @@ class TestBuilds:
         )
         assert _deploy.request_lock(tmp_path, ()).key == "git-c7cc84fb0ad1"
 
+    @pytest.mark.parametrize("url", [WHEEL, WHEEL.replace("+", "%2B")])
+    def test_a_build_passed_as_a_package_gets_its_commit_s_environment(self, url):
+        request = _DeployCli(package=f"aind-clabe[frontend,otel] @ {url}").request()
+        assert request.spec == f"aind-clabe[frontend,otel] @ {url}" and request.key == "git-c7cc84fb0ad1-frontend-otel"
+
+    @pytest.mark.parametrize(
+        "spec",
+        ["aind-clabe[agents]==0.18.0", "aind-clabe @ https://example.invalid/aind_clabe-0.18.0-py3-none-any.whl"],
+    )
+    def test_another_package_is_keyed_once_installed(self, spec):
+        assert _deploy.request_package(spec).key is None
+
     def test_a_lock_s_other_wheel_is_keyed_once_installed(self, tmp_path):
         (tmp_path / "uv.lock").write_text(
             '[[package]]\nname = "aind-clabe"\nversion = "0.18.0"\n'
