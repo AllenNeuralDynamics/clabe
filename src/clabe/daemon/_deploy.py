@@ -107,8 +107,12 @@ def request_latest(extras: tuple[str, ...] = DEFAULT_EXTRAS) -> Request:
 
 def request_package(spec: str, extras: tuple[str, ...] = DEFAULT_EXTRAS) -> Request:
     """Any uv requirement, e.g. ``aind-clabe[frontend,otel] @ git+https://github.com/...@<sha>``; ``extras`` names its
-    environment."""
-    return Request(spec.strip(), extras)
+    environment. A build of main by URL (``aind-clabe[...] @ <its wheel>``) gets its commit's environment, as with
+    ``--commit``, so a deploy that already has it installs nothing."""
+    spec = spec.strip()
+    _, at, url = spec.partition(" @ ")
+    commit = build_commit(url) if at and url.strip().endswith(".whl") else None
+    return Request(spec, extras, environment_key(None, extras, commit=commit) if commit else None)
 
 
 def build_commit(text: str | None) -> str | None:
