@@ -199,18 +199,6 @@
             "title": "Reports Waiting",
             "type": "integer"
           },
-          "rig_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The rig's name at the Allen Institute (AIBS_RIG_ID), if set",
-            "title": "Rig Id"
-          },
           "run": {
             "anyOf": [
               {

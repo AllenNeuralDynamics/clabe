@@ -67,61 +67,62 @@
         @if (_tab == "rigs")
         {
             <div id="panel-rigs" role="tabpanel" aria-labelledby="tab-rigs" class="rigs-panel">
-                <section class="needs" aria-labelledby="needs-title">
-                    <div class="section-head">
-                        <h2 id="needs-title">Needs you</h2>
-                        @if (Waiting.Count > 0)
-                        {
-                            <span class="chip waiting">@Waiting.Count</span>
-                        }
-                    </div>
-                    @if (_rigs is null)
-                    {
-                        <div class="card calm subtle"><span class="spinner"></span> Asking the rigs…</div>
-                    }
-                    else if (Waiting.Count == 0)
-                    {
-                        <div class="card calm">
-                            <span class="ok-dot"><HubIcon Name="check" Size="14" /></span>
-                            <span><strong>Nothing needs you.</strong> <span class="muted">No run is waiting for an answer.</span></span>
-                        </div>
-                    }
-                    else
-                    {
-                        <ul class="needs-list card flush">
-                            @foreach (var rig in Waiting)
+                @* Only when a run waits for an answer (or before the first poll) *@
+                @if (_rigs is null || Waiting.Count > 0)
+                {
+                    <section class="needs" aria-labelledby="needs-title">
+                        <div class="section-head">
+                            <h2 id="needs-title">Needs you</h2>
+                            @if (Waiting.Count > 0)
                             {
-                                var waiting = rig.Waiting!;
-                                <li @key="rig.Id">
-                                    <span class="pulse" aria-hidden="true"></span>
-                                    <div class="what">
-                                        <div class="question">@waiting.Label</div>
-                                        <div class="where small muted">
-                                            <span class="rig-id" title="@rig.Id">@(rig.RigId ?? rig.Id)</span>
-                                            @if (rig.Experiment is { } experiment)
-                                            {
-                                                <span>· @experiment</span>
-                                            }
-                                            @if ((rig.CurrentStepTitle ?? rig.CurrentStep) is { } step)
-                                            {
-                                                <span>· @step</span>
-                                            }
-                                        </div>
-                                    </div>
-                                    <span class="since" title="Waiting since @ReportTime.Exact(waiting.Since)">
-                                        <HubIcon Name="clock" Size="13" /> @ReportTime.Duration(DateTimeOffset.UtcNow - waiting.Since)
-                                    </span>
-                                    <a class="btn primary sm" href="@Hub.RigUrl(rig.Id, runPage: true)">Answer</a>
-                                </li>
+                                <span class="chip waiting">@Waiting.Count</span>
                             }
-                        </ul>
-                    }
-                </section>
+                        </div>
+                        @if (_rigs is null)
+                        {
+                            <div class="card calm subtle"><span class="spinner"></span> Asking the rigs…</div>
+                        }
+                        else
+                        {
+                            <ul class="needs-list card flush">
+                                @foreach (var rig in Waiting)
+                                {
+                                    var waiting = rig.Waiting!;
+                                    <li @key="rig.Id">
+                                        <span class="pulse" aria-hidden="true"></span>
+                                        <div class="what">
+                                            <div class="question">@waiting.Label</div>
+                                            <div class="where small muted">
+                                                <span class="rig-id" title="@rig.Id">@HubRigCard.DisplayName(rig)</span>
+                                                @if (rig.Experiment is { } experiment)
+                                                {
+                                                    <span>· @experiment</span>
+                                                }
+                                                @if ((rig.CurrentStepTitle ?? rig.CurrentStep) is { } step)
+                                                {
+                                                    <span>· @step</span>
+                                                }
+                                            </div>
+                                        </div>
+                                        <span class="since" title="Waiting since @ReportTime.Exact(waiting.Since)">
+                                            <HubIcon Name="clock" Size="13" /> @ReportTime.Duration(DateTimeOffset.UtcNow - waiting.Since)
+                                        </span>
+                                        <a class="btn primary sm" href="@Hub.RigUrl(rig.Id, runPage: true)">Answer</a>
+                                    </li>
+                                }
+                            </ul>
+                        }
+                    </section>
+                }
 
                 <section aria-labelledby="rigs-title">
                     <div class="section-head">
                         <h2 id="rigs-title">Rigs</h2>
                         <span class="subtle small">@(_rigs?.Count ?? 0) followed · refreshed every 2 s</span>
+                    </div>
+                    <div class="toolbar">
+                        <ReportSearchBox Value="@_q" ValueChanged="q => _q = q" Placeholder="Search rigs…" Wide="true"
+                                         Count="@(string.IsNullOrWhiteSpace(_q) ? null : ShownRigs.Count)" Unit="rigs" />
                     </div>
                     @if (_rigs is { Count: 0 })
                     {
@@ -129,20 +130,24 @@
                     }
                     else
                     {
-                        @if (OnlineRigs.Count > 0)
+                        @if (RigGroups.Count == 0)
                         {
-                            <div class="grid" aria-label="Online rigs">
-                                @foreach (var rig in OnlineRigs)
-                                {
-                                    <HubRigCard Rig="rig" @key="rig.Id" OnChanged="Refresh" />
-                                }
-                            </div>
+                            <div class="card calm muted">No rig matches “@_q.Trim()”.</div>
                         }
-                        @if (OfflineRigs.Count > 0)
+                        @* One group per rig (its rig_id in the computer directory), its PCs side by side *@
+                        @foreach (var group in RigGroups)
                         {
-                            <h3 class="group-head" id="offline-title">Offline <span class="chip offline">@OfflineRigs.Count</span></h3>
-                            <div class="grid" aria-labelledby="offline-title">
-                                @foreach (var rig in OfflineRigs)
+                            var head = $"group-{group.Index}";
+                            <h3 class="group-head" id="@head">
+                                @(group.RigId ?? "Other")
+                                <span class="chip plain">@group.Rigs.Count</span>
+                                @if (group.Offline > 0)
+                                {
+                                    <span class="chip offline">@group.Offline offline</span>
+                                }
+                            </h3>
+                            <div class="grid" aria-labelledby="@head">
+                                @foreach (var rig in group.Rigs)
                                 {
                                     <HubRigCard Rig="rig" @key="rig.Id" OnChanged="Refresh" />
                                 }
@@ -169,6 +174,7 @@
                             <dd><span class="mono">clabe @(_version ?? "…")</span></dd>
                             <dt>Rigs</dt>
                             <dd>@(_rigs?.Count ?? 0) enrolled, @Offline offline</dd>
+                            <HubComputers />
                             <dt>API</dt>
                             <dd><a href="docs" target="_blank" rel="noopener">docs</a> (OpenAPI)</dd>
                             <dt>Guide</dt>
@@ -208,7 +214,7 @@
 
     private int Busy => _rigs?.Count(r => r.Reachable && r.Status == "busy") ?? 0;
     private int LiveCount => _rigs?.Count(r => r.Reachable && r.Session is not null) ?? 0;
-    private int Offline => OfflineRigs.Count;
+    private int Offline => (_rigs ?? []).Count(r => !IsOnline(r));
     private long Reports => _rigs?.Sum(r => r.ReportsStored) ?? 0;
 
     /// <summary>The runs waiting for an answer, longest first.</summary>
@@ -217,21 +223,24 @@
     /// <summary>Whether a rig answers, or needs someone (one that refuses the hub's token, one held after a move).</summary>
     private static bool IsOnline(RigStatus rig) => rig.Reachable || rig.NeedsToken || rig.MovedFrom is not null;
 
-    /// <summary>The rigs that answer: waiting first, then held after a move, then needing a token, then busy, then
-    /// the rest, by name.</summary>
-    private List<RigStatus> OnlineRigs => (_rigs ?? [])
-        .Where(IsOnline)
-        .OrderBy(r => r.Waiting is null)
-        .ThenBy(r => r.MovedFrom is null)
-        .ThenBy(r => !r.NeedsToken)
-        .ThenBy(r => r.Status != "busy")
-        .ThenBy(r => r.RigId ?? r.Id, StringComparer.OrdinalIgnoreCase)
-        .ToList();
+    private string _q = "";
 
-    /// <summary>The rigs that do not answer, by name (their AIBS rig id when they have one).</summary>
-    private List<RigStatus> OfflineRigs => (_rigs ?? [])
-        .Where(r => !IsOnline(r))
-        .OrderBy(r => r.RigId ?? r.Id, StringComparer.OrdinalIgnoreCase)
+    /// <summary>The rigs the search matches: by comp_id, rig_id, hostname, name in the hub, IP or what they run.</summary>
+    private List<RigStatus> ShownRigs => string.IsNullOrWhiteSpace(_q)
+        ? _rigs ?? []
+        : (_rigs ?? []).Where(r => $"{HubRigCard.SearchText(r)} {r.Experiment} {r.CurrentStepTitle}"
+            .Contains(_q.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
+
+    private sealed record RigGroup(int Index, string? RigId, List<RigStatus> Rigs, int Offline);
+
+    /// <summary>The rigs grouped by rig_id in natural order (FRG.2 before FRG.12), the rigs without one last; in a
+    /// group, its PCs by name.</summary>
+    private List<RigGroup> RigGroups => ShownRigs
+        .GroupBy(r => r.RigId, StringComparer.OrdinalIgnoreCase)
+        .OrderBy(g => g.Key is null)
+        .ThenBy(g => g.Key ?? "", NaturalOrder.Instance)
+        .Select((g, i) => new RigGroup(
+            i, g.Key, g.OrderBy(HubRigCard.DisplayName, NaturalOrder.Instance).ToList(), g.Count(r => !IsOnline(r))))
         .ToList();
 
     protected override async Task OnInitializedAsync()

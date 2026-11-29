@@ -9,6 +9,7 @@ import sqlite3
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Literal
+from urllib.parse import urlparse
 
 import httpx
 from pydantic import BaseModel, Field, SecretStr, field_validator
@@ -17,6 +18,7 @@ from pydantic_settings import SettingsConfigDict
 from ..reports import REPORT_ID_PATTERN, read_report_info
 from ..server._models import SessionInfo
 from ..settings import EnvSettings
+from ._computers import Directory
 from ._registry import RIG_ID_PATTERN, Exclusion, Registry, RigConfig
 
 if TYPE_CHECKING:
@@ -53,6 +55,12 @@ class HubSettings(EnvSettings):
     )
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = Field(default="INFO", description="What the hub logs")
     access_log: bool = Field(default=False, description="Also log every HTTP request")
+    computers_url: str | None = Field(
+        default="http://mpe-computers.corp.alleninstitute.org/v2.0",
+        description="The computer directory naming each rig PC by its hostname (its comp_id and rig_id); empty: "
+        "none, rigs are known by their hostnames",
+    )
+    computers_interval: float = Field(default=86400.0, description="Seconds between fetches of the computer directory")
 
 
 class EnrollBody(BaseModel):
@@ -100,7 +108,8 @@ class RigStatus(BaseModel):
     reachable: bool = False
     error: str | None = None
     hostname: str | None = None
-    rig_id: str | None = Field(default=None, description="The rig's name at the Allen Institute (AIBS_RIG_ID), if set")
+    comp_id: str | None = Field(default=None, description="The PC's id in the computer directory, if it lists it")
+    rig_id: str | None = Field(default=None, description="The rig the PC belongs to, if the computer directory says")
     ip: str | None = Field(default=None, description="The rig's IPv4 address, as it reports it")
     clabe_version: str | None = None
     status: Literal["offline", "idle", "busy", "leased"] = "offline"
@@ -171,6 +180,7 @@ class Fleet:
         client: httpx.AsyncClient | None = None,
         reports: "ReportStore | None" = None,
         registry: Registry | None = None,
+        directory: Directory | None = None,
     ) -> None:
         self.settings = settings
         self.registry = registry if registry is not None else Registry()
@@ -178,6 +188,9 @@ class Fleet:
         self.status = {rig.id: RigStatus(id=rig.id, url=rig.url) for rig in self.rigs.values()}
         self._tokens = self.registry.tokens()
         self._frontends = self.registry.frontends()
+        self.directory = (
+            directory if directory is not None else Directory(settings.computers_url, settings.computers_interval)
+        )
         self.reports = reports
         self._client = client or httpx.AsyncClient(timeout=5.0)
         self._task: asyncio.Task | None = None
@@ -297,10 +310,16 @@ class Fleet:
                     "has_token": s.id in self._tokens,
                     "frontend": self._frontends.get(s.id),
                     "moved_from": rig.moved_from if (rig := self.rigs.get(s.id)) is not None else None,
+                    **self._names(s),
                 }
             )
             for s in statuses
         ]
+
+    def _names(self, status: RigStatus) -> dict[str, str | None]:
+        """A rig's comp_id and rig_id in the computer directory, looked up by its hostname (or its address's host)."""
+        computer = self.directory.lookup(status.hostname or urlparse(status.url).hostname)
+        return {"comp_id": computer.comp_id, "rig_id": computer.rig_id} if computer else {}
 
     def inbox(self) -> list[RigStatus]:
         """The rigs waiting for an answer, longest-waiting first."""
@@ -332,8 +351,11 @@ class Fleet:
             logger.exception("Could not delete old reports")
 
     async def run(self) -> None:
-        """Polls forever."""
+        """Polls forever; fetches the computer directory when due, without holding up the polls."""
+        refreshing: asyncio.Task | None = None
         while True:
+            if refreshing is None or refreshing.done():
+                refreshing = asyncio.ensure_future(self.directory.refresh_if_due())
             await self.poll_once()
             await asyncio.sleep(self.settings.poll_interval)
 
@@ -368,7 +390,7 @@ class Fleet:
             info = (await self._get(rig, "/api/daemon/info")).json()
             status.reachable = True
             status.hostname, status.clabe_version = info["hostname"], info["clabe_version"]
-            status.rig_id, status.ip = info.get("rig_id"), info.get("ip")  # older daemons send neither
+            status.ip = info.get("ip")  # older daemons do not send it
             status.status, status.leased_by = info["status"], info.get("leased_by")
             status.reports_waiting = int(info.get("reports_waiting") or 0)
             run = info.get("run") or {}

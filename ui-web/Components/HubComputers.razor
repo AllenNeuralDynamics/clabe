@@ -1,0 +1,69 @@
+@* The settings' row on the computer directory that names the rigs (comp_id, rig_id): where from, how many it lists,
+   when it was fetched (once a day), and a way to fetch it now. *@
+@inject HubApi Hub
+
+<dt>Rig names</dt>
+<dd>
+    @if (_status is null)
+    {
+        <span class="muted">@(_error ?? "…")</span>
+    }
+    else if (_status.Url is null)
+    {
+        <span class="muted">No computer directory set: rigs are known by their hostnames.</span>
+    }
+    else
+    {
+        <span>
+            @_status.Computers computers from <a href="@_status.Url" target="_blank" rel="noopener" class="mono">@Host(_status.Url)</a>,
+            @(_status.FetchedAt is { } at ? $"fetched {ReportTime.Ago(at)}" : "not fetched yet")
+        </span>
+        @if (_status.Error is { } error)
+        {
+            <div class="small error-text">The last fetch failed: @error</div>
+        }
+        <div>
+            <button type="button" class="sm" disabled="@_refreshing" @onclick="Refresh">
+                <HubIcon Name="refresh" Size="13" /> @(_refreshing ? "Fetching…" : "Fetch now")
+            </button>
+        </div>
+    }
+</dd>
+
+@code {
+    private DirectoryStatus? _status;
+    private string? _error;
+    private bool _refreshing;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _status = await Hub.ComputersAsync();
+        }
+        catch (HttpRequestException exc)
+        {
+            _error = exc.Message;
+        }
+    }
+
+    private async Task Refresh()
+    {
+        _refreshing = true;
+        try
+        {
+            _status = await Hub.RefreshComputersAsync();
+            _error = null;
+        }
+        catch (HttpRequestException exc)
+        {
+            _error = exc.Message;
+        }
+        finally
+        {
+            _refreshing = false;
+        }
+    }
+
+    private static string Host(string url) => Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.Host : url;
+}

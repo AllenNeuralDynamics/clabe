@@ -95,15 +95,6 @@ class RunInfo(BaseModel):
     log_tail: list[str] = []
 
 
-#: The environment variable that names an Allen Institute rig (e.g. ``"RIG_12"``), set machine-wide on rig PCs.
-RIG_ID_ENV = "AIBS_RIG_ID"
-
-
-def rig_id() -> str | None:
-    """This rig's name at the Allen Institute (``AIBS_RIG_ID``), or ``None`` when it is not set."""
-    return os.environ.get(RIG_ID_ENV, "").strip() or None
-
-
 def ip_address() -> str | None:
     """This machine's IPv4 address (that of the interface with the default route), or ``None`` when it has none."""
     import socket
@@ -125,7 +116,6 @@ class HostInfo(BaseModel):
     """Who the host is and whether it is busy."""
 
     hostname: str
-    rig_id: str | None = Field(default=None, description="The rig's name at the Allen Institute (AIBS_RIG_ID), if set")
     ip: str | None = Field(default=None, description="This machine's IPv4 address, if it has one")
     clabe_version: str
     terminals: bool = Field(
@@ -572,7 +562,6 @@ class Host:
         status = "busy" if busy else "leased" if owner is not None else "idle"
         return HostInfo(
             hostname=socket.gethostname(),
-            rig_id=rig_id(),
             ip=ip_address(),
             clabe_version=__version__,
             terminals=_terminal.available(),

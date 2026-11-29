@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field, SecretStr
 from .. import __version__
 from ..server._app import STATIC_DIR
 from ..server._proxy import RequireToken, TokenCookies, forward, relative_redirect, token_check
+from ._computers import DirectoryStatus
 from ._fleet import EnrollBody, Excluded, Fleet, RigStatus
 from ._registry import Exclusion, RigConfig
 from ._report_api import report_routes
@@ -127,6 +128,20 @@ def _revive_routes(api: APIRouter, fleet: Fleet) -> None:
             fingerprint=revived.fingerprint,
             first_connection=revived.first_connection,
         )
+
+
+def _computer_routes(api: APIRouter, fleet: Fleet) -> None:
+    """``GET /computers`` and ``POST /computers/refresh``: the computer directory that names the rigs."""
+
+    @api.get("/computers", response_model=DirectoryStatus)
+    def computers() -> DirectoryStatus:
+        """The computer directory that names the rigs: where from, how many it lists, when it was fetched."""
+        return fleet.directory.status()
+
+    @api.post("/computers/refresh", response_model=DirectoryStatus)
+    async def refresh_computers() -> DirectoryStatus:
+        """Fetches the computer directory now (it is otherwise fetched once a day)."""
+        return await fleet.directory.refresh()
 
 
 def _enroll_routes(app: FastAPI, fleet: Fleet) -> None:
@@ -259,6 +274,7 @@ def create_hub_app(
 
     report_routes(api, fleet, inspections)
     _rig_routes(api, fleet)
+    _computer_routes(api, fleet)
     _revive_routes(api, fleet)
     _enroll_routes(app, fleet)
     app.include_router(api)

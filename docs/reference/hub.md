@@ -21,6 +21,8 @@ TOKEN=...                                                # the hub's own token
 | `REPORT_RETENTION_DAYS` | none | Optional: delete reports collected longer ago; kept forever if unset |
 | `LOG_LEVEL` | `INFO` | What the hub logs to stdout: rigs enrolling, reachable or lost, runs starting and finishing, prompts waiting, reports collected |
 | `ACCESS_LOG` | `false` | Also log every HTTP request |
+| `COMPUTERS_URL` | `http://mpe-computers.corp.alleninstitute.org/v2.0` | The computer directory that names rigs (see [Rig names](#rig-names)); empty: none |
+| `COMPUTERS_INTERVAL` | `86400` | Seconds between fetches of the computer directory |
 
 Without Docker, run `clabe hub run` in a folder that has that `.env` (or with those variables set).
 
@@ -45,13 +47,25 @@ DAEMON_CLABE_HUBS=https://hub-vm/clabe;https://other-hub          # one or more 
   someone clicks **Confirm move** on its card (or `POST /api/hub/rigs/<id>/confirm`), the hub does not poll it, send
   it its token or forward requests to it. A machine cannot take over a rig's name and collect its token or answers.
   A rig that comes back to its confirmed address is followed again without a click.
-- Rigs that answer are listed first. Those that do not are grouped under **Offline**.
 - **Remove** a rig with the bin on its card (or `DELETE /api/hub/rigs/<id>`). A rig whose daemon still enrolls with
   this hub comes back within minutes; **Remove and exclude** keeps it out.
 - **Exclude** rigs with glob patterns (`BEH.*`, `rig-3`, `wxvs-*`), matched without case against a rig's name and its
   host. Excluding removes the matching rigs and refuses them when they enroll, until the exclusion is removed.
   Manage exclusions under **Rigs ▸ Excluded** on the page, or with the API below.
 - Enrolled rigs and exclusions are kept in `<DATA_DIR>/hub.db`, with the issue reports.
+
+### Rig names
+
+The hub names each rig PC from a computer directory, looked up by the hostname the daemon reports. The directory
+answers `{"comp_ids": {"<comp_id>": {"hostname": ..., "rig_id": ...}}}`.
+
+- A card's title is the PC's `comp_id`. Cards are grouped by `rig_id`, four to a row.
+- The directory is fetched when the hub starts, then once a day. **Settings ▸ Rig names ▸ Fetch now** (or
+  `POST /api/hub/computers/refresh`) fetches it at once.
+- It is optional. A PC the directory does not list, or every PC when it is unset or unreachable, is titled by its
+  hostname and grouped under **Other**. A failed fetch keeps the names fetched before and is retried after 10
+  minutes.
+- **Jump to** (`Ctrl+K`) finds a rig by its `comp_id`, `rig_id`, hostname, name in the hub or IP.
 
 ### Rig tokens
 
@@ -91,6 +105,8 @@ Interactive docs at `/docs`.
 | `GET /api/hub/rigs` | Every rig, as last polled (with its live `session`) |
 | `GET /api/hub/inbox` | Rigs waiting for an answer |
 | `POST /api/hub/refresh` | Poll now (and collect reports) |
+| `GET /api/hub/computers` | The computer directory: `{url, computers, fetched_at, error}` |
+| `POST /api/hub/computers/refresh` | Fetch the computer directory now |
 | `POST /api/hub/enroll` | A rig enrolls: `{"id", "host", "port", "clabe_version"}` (no token); 403 if excluded |
 | `DELETE /api/hub/rigs/{id}` | Remove a rig and its token (it comes back if it enrolls again) |
 | `POST /api/hub/rigs/{id}/confirm` | Confirm a rig's move to the address it enrolled from |

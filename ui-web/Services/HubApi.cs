@@ -100,6 +100,24 @@ public sealed class HubApi(HttpClient http, RunApi run)
     public async Task UnexcludeAsync(string pattern) =>
         await EnsureOk(await http.DeleteAsync($"api/hub/exclusions?pattern={Uri.EscapeDataString(pattern)}"));
 
+    // ---------- the computer directory ----------
+
+    /// <summary>The computer directory that names the rigs (comp_id, rig_id): where from, and when fetched.</summary>
+    public async Task<DirectoryStatus> ComputersAsync()
+    {
+        var response = await http.GetAsync("api/hub/computers");
+        await EnsureOk(response);
+        return (await response.Content.ReadFromJsonAsync<DirectoryStatus>(Json.Options))!;
+    }
+
+    /// <summary>Fetches the computer directory now (otherwise once a day).</summary>
+    public async Task<DirectoryStatus> RefreshComputersAsync()
+    {
+        var response = await http.PostAsync("api/hub/computers/refresh", null);
+        await EnsureOk(response);
+        return (await response.Content.ReadFromJsonAsync<DirectoryStatus>(Json.Options))!;
+    }
+
     // ---------- reports ----------
 
     public async Task<ReportPage> ReportsAsync(ReportQuery query)
