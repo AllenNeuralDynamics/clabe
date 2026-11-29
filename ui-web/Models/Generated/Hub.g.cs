@@ -15,6 +15,13 @@ public sealed record DeleteBody(
 public sealed record DeleteResult(
     [property: JsonPropertyName("deleted")] long Deleted);
 
+/// <summary>The computer directory as last fetched.</summary>
+public sealed record DirectoryStatus(
+    [property: JsonPropertyName("url")] string? Url,
+    [property: JsonPropertyName("computers")] long Computers,
+    [property: JsonPropertyName("fetched_at")] DateTimeOffset? FetchedAt,
+    [property: JsonPropertyName("error")] string? Error = null);
+
 /// <summary>What a rig's daemon sends to enroll: its name, and where the hub reaches it.</summary>
 public sealed record EnrollBody(
     [property: JsonPropertyName("id")] string Id,
@@ -105,6 +112,7 @@ public sealed record RigStatus(
     [property: JsonPropertyName("reachable")] bool Reachable = false,
     [property: JsonPropertyName("error")] string? Error = null,
     [property: JsonPropertyName("hostname")] string? Hostname = null,
+    [property: JsonPropertyName("comp_id")] string? CompId = null,
     [property: JsonPropertyName("rig_id")] string? RigId = null,
     [property: JsonPropertyName("ip")] string? Ip = null,
     [property: JsonPropertyName("clabe_version")] string? ClabeVersion = null,

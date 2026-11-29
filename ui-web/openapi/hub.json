@@ -33,6 +33,60 @@
         "title": "DeleteResult",
         "type": "object"
       },
+      "DirectoryStatus": {
+        "description": "The computer directory as last fetched.",
+        "properties": {
+          "computers": {
+            "description": "How many computers it lists",
+            "title": "Computers",
+            "type": "integer"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the last fetch failed, if it did",
+            "title": "Error"
+          },
+          "fetched_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When it was last fetched",
+            "title": "Fetched At"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the names come from; null when no directory is set",
+            "title": "Url"
+          }
+        },
+        "required": [
+          "url",
+          "computers",
+          "fetched_at"
+        ],
+        "title": "DirectoryStatus",
+        "type": "object"
+      },
       "EnrollBody": {
         "description": "What a rig's daemon sends to enroll: its name, and where the hub reaches it.",
         "properties": {
@@ -542,6 +596,18 @@
             ],
             "title": "Clabe Version"
           },
+          "comp_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The PC's id in the computer directory, if it lists it",
+            "title": "Comp Id"
+          },
           "current_step": {
             "anyOf": [
               {
@@ -713,7 +779,7 @@
                 "type": "null"
               }
             ],
-            "description": "The rig's name at the Allen Institute (AIBS_RIG_ID), if set",
+            "description": "The rig the PC belongs to, if the computer directory says",
             "title": "Rig Id"
           },
           "run_status": {
@@ -1261,6 +1327,44 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/hub/computers": {
+      "get": {
+        "description": "The computer directory that names the rigs: where from, how many it lists, when it was fetched.",
+        "operationId": "computers_api_hub_computers_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Computers"
+      }
+    },
+    "/api/hub/computers/refresh": {
+      "post": {
+        "description": "Fetches the computer directory now (it is otherwise fetched once a day).",
+        "operationId": "refresh_computers_api_hub_computers_refresh_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Refresh Computers"
+      }
+    },
     "/api/hub/enroll": {
       "post": {
         "description": "A rig's daemon enrolls (again): the hub follows it at ``http://<host>:<port>``. A known rig enrolling from\nanother address is held (``moved_from``) until the move is confirmed.",

@@ -106,7 +106,7 @@
         string.IsNullOrWhiteSpace(_q) ? Live : Live.Where(x => Matches(x.Rig, x.Session, _q.Trim())).ToList();
 
     private static bool Matches(RigStatus rig, HubSession s, string q) =>
-        new[] { rig.Id, rig.Hostname, s.Experiment, s.Subject, s.SessionId, s.Repository, s.CurrentStep, People(s) }
+        new[] { rig.Id, rig.Hostname, rig.CompId, rig.RigId, s.Experiment, s.Subject, s.SessionId, s.Repository, s.CurrentStep, People(s) }
             .Any(v => v?.Contains(q, StringComparison.OrdinalIgnoreCase) == true);
 
     private void Open(RigStatus rig) => Nav.NavigateTo(Hub.RigUrl(rig.Id, runPage: true));

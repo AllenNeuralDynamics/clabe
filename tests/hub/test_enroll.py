@@ -316,7 +316,7 @@ def test_the_page_groups_excludes_removes_and_sets_tokens(tmp_path: Path):
         return server, thread
 
     live_port = free_port("127.0.0.1", 18730)
-    fleet = Fleet(HubSettings(poll_interval=0.2), registry=Registry(tmp_path))
+    fleet = Fleet(HubSettings(poll_interval=0.2, computers_url=""), registry=Registry(tmp_path))
     fleet.enroll(EnrollBody(id="live-rig", host="127.0.0.1", port=live_port))
     for rig_id in ("BEH.B-Box1", "NP.1-Acq", "old-rig"):  # nobody there: offline
         fleet.enroll(EnrollBody(id=rig_id, host="127.0.0.1", port=free_port("127.0.0.1", 18700)))
@@ -331,10 +331,14 @@ def test_the_page_groups_excludes_removes_and_sets_tokens(tmp_path: Path):
             page = browser.new_page()
             page.set_default_timeout(30_000)
             page.goto(f"http://127.0.0.1:{port}/?token=hub-secret")
-            online = page.locator(".grid[aria-label='Online rigs']")
-            online.get_by_role("article", name="live-rig").wait_for()  # the rig that answers is above the offline ones
-            page.get_by_role("heading", name="Offline").wait_for()
-            assert online.get_by_role("article").count() == 1
+            # No computer directory: every rig is in one group, "Other", which counts the offline ones
+            page.get_by_role("article", name="live-rig").wait_for()
+            page.get_by_role("heading", name="Other").filter(has_text="3 offline").wait_for()
+            assert page.get_by_role("article").count() == 4
+            page.get_by_placeholder("Search rigs…").fill("np.1")
+            page.get_by_role("article", name="live-rig").wait_for(state="detached")
+            assert page.get_by_role("article").count() == 1
+            page.get_by_placeholder("Search rigs…").fill("")
 
             page.get_by_text("Excluded", exact=True).click()
             page.get_by_label("Pattern").fill("beh.*")
@@ -406,20 +410,20 @@ def test_the_daemon_keeps_enrolling_until_stopped(monkeypatch):
 @pytest.mark.parametrize(
     "info, shown",
     [
-        ({"rig_id": "RIG_12", "ip": "10.128.1.7"}, ("RIG_12", "10.128.1.7")),
-        ({}, (None, None)),  # a rig without AIBS_RIG_ID, or an older daemon: the page shows "----"
+        ({"ip": "10.128.1.7", "rig_id": "ignored"}, "10.128.1.7"),  # an older daemon's rig_id is not used
+        ({}, None),  # an older daemon
     ],
 )
-def test_the_hub_shows_a_rigs_aibs_rig_id_and_ip(info, shown):
+def test_the_hub_shows_a_rigs_ip(info, shown):
     def rig(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json={"hostname": "w10-rig", "clabe_version": "0", "status": "idle", **info})
 
-    fleet = Fleet(HubSettings())
+    fleet = Fleet(HubSettings(computers_url=""))
     fleet._client = httpx.AsyncClient(transport=httpx.MockTransport(rig))
     fleet.enroll(EnrollBody(id="w10-rig", host="w10-rig", port=24070))
     asyncio.run(fleet.poll_once())
     status = fleet.statuses()[0]
-    assert (status.rig_id, status.ip, status.hostname) == (*shown, "w10-rig")
+    assert (status.ip, status.hostname, status.rig_id, status.comp_id) == (shown, "w10-rig", None, None)
 
 
 def test_the_hub_tells_its_clabe_version():

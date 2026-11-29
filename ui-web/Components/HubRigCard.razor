@@ -8,8 +8,8 @@
         <div class="who">
             <span class="ic"><HubIcon Name="server" Size="15" /></span>
             <div class="names">
-                @* The rig's AIBS_RIG_ID first; "----" when the rig does not set it (or runs an older clabe). *@
-                <h3 class="truncate @(Rig.RigId is null ? "unset" : null)" title="AIBS_RIG_ID">@(Rig.RigId ?? "----")</h3>
+                @* The PC's comp_id in the computer directory; its hostname when the directory does not list it. *@
+                <h3 class="truncate" title="@(Rig.CompId is null ? "hostname" : "comp_id")">@Name</h3>
                 <span class="host subtle truncate" title="@HostLine(Rig)">@HostLine(Rig)</span>
             </div>
         </div>
@@ -197,7 +197,7 @@
     private string? _restartNote;
     private string? _restartError;
 
-    private string Name => Rig.RigId ?? Rig.Id;
+    private string Name => DisplayName(Rig);
 
     /// <summary>Through the daemon's API when it answers; over SSH when it does not.</summary>
     private void OpenRestart()
@@ -368,11 +368,21 @@
 
     private static string Host(string url) => Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.Authority : url;
 
-    /// <summary>Under the rig id: its hostname, its IP and its clabe; and its name in the hub when that differs.</summary>
+    /// <summary>The rig's name on the page: its comp_id, else its hostname, else its name in the hub.</summary>
+    public static string DisplayName(RigStatus rig) => rig.CompId ?? rig.Hostname ?? rig.Id;
+
+    /// <summary>What a search matches a rig on: its names (comp_id, rig_id, hostname, name in the hub) and its IP.</summary>
+    public static string SearchText(RigStatus rig) => $"{rig.CompId} {rig.RigId} {rig.Hostname} {rig.Id} {rig.Ip}";
+
+    /// <summary>Under the name: its hostname (when the name is its comp_id), its IP and its clabe; and its name in the
+    /// hub when that differs from its hostname.</summary>
     private static string HostLine(RigStatus rig)
     {
-        var hostname = rig.Hostname ?? Host(rig.Url);
-        var parts = new List<string?> { hostname, rig.Ip, rig.ClabeVersion is { } v ? $"v{v}" : null };
+        var hostname = rig.Hostname ?? (Uri.TryCreate(rig.Url, UriKind.Absolute, out var uri) ? uri.Host : rig.Url);
+        var parts = new List<string?>
+        {
+            rig.CompId is null ? null : hostname, rig.Ip, rig.ClabeVersion is { } v ? $"v{v}" : null,
+        };
         if (!string.Equals(rig.Id, hostname, StringComparison.OrdinalIgnoreCase))
             parts.Insert(0, rig.Id);
         return string.Join(" · ", parts.Where(p => !string.IsNullOrEmpty(p)));

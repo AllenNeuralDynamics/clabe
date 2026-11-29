@@ -63,10 +63,14 @@
     display: flex; align-items: center; gap: var(--s2); margin: var(--s5) 0 var(--s3);
     font-size: var(--text-sm); font-weight: 600; color: var(--text-3);
 }
-.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: var(--s4); }
+/* Four PCs to a row: the usual number in a rig */
+.grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s4); }
+@media (max-width: 1000px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.toolbar { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; margin-bottom: var(--s2); }
 
 @media (max-width: 720px) {
     .content { padding: var(--s4); }
+    .grid { grid-template-columns: minmax(0, 1fr); }
     .jump { display: none; }
     .needs-list li { grid-template-columns: 12px minmax(0, 1fr) auto; }
     .needs-list .since { display: none; }
@@ -76,6 +80,7 @@
 .settings-tab { margin-left: auto; }
 .settings-panel { width: 100%; max-width: 640px; margin: 0 auto; }
 .about { display: grid; grid-template-columns: max-content 1fr; gap: var(--s2) var(--s5); margin: 0; font-size: var(--text-sm); }
-.about dt { color: var(--text-3); }
-.about dd { margin: 0; color: var(--text); }
+/* ::deep: the rows HubComputers renders too */
+.about ::deep dt { color: var(--text-3); }
+.about ::deep dd { margin: 0; color: var(--text); }
 .about .mono { font-family: var(--mono); }

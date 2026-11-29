@@ -67,12 +67,12 @@
 
     private IEnumerable<Item> All()
     {
-        foreach (var rig in Rigs.OrderBy(r => r.Waiting is null).ThenBy(r => r.RigId ?? r.Id, StringComparer.OrdinalIgnoreCase))
+        foreach (var rig in Rigs.OrderBy(r => r.Waiting is null).ThenBy(HubRigCard.DisplayName, NaturalOrder.Instance))
         {
             var chip = HubRigCard.StatusChip(rig);
-            var name = rig.RigId ?? rig.Id; // the AIBS rig id when the rig has one
-            var detail = string.Join(" · ", new[] { rig.Hostname, rig.Ip, rig.Experiment, rig.CurrentStepTitle ?? rig.CurrentStep }.Where(s => !string.IsNullOrEmpty(s)));
-            var search = $"{rig.RigId} {rig.Id} {rig.Hostname} {rig.Ip} {rig.Experiment} {rig.CurrentStepTitle}";
+            var name = HubRigCard.DisplayName(rig);
+            var detail = string.Join(" · ", new[] { rig.RigId, rig.CompId is null ? null : rig.Hostname, rig.Ip, rig.Experiment, rig.CurrentStepTitle ?? rig.CurrentStep }.Where(s => !string.IsNullOrEmpty(s)));
+            var search = $"{HubRigCard.SearchText(rig)} {rig.Experiment} {rig.CurrentStepTitle}";
             if (rig.Waiting is not null)
             {
                 yield return new Item($"Answer {name}", rig.Waiting.Label, "message", ("waiting", "waiting"), Hub.RigUrl(rig.Id, runPage: true), null, search + " answer run");
