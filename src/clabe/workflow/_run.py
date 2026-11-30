@@ -41,6 +41,7 @@ from ._events import (
     ActivityOutput,
     ActivityStarted,
     ArtifactExported,
+    BarrierPassed,
     ContextChanged,
     EventLog,
     Header,
@@ -542,6 +543,23 @@ class Run:
             self._steps[step.name] = StepStatus.RUNNING
             self._current = step
             self.events.append(StepStarted(step=step.name, attempt=attempt))
+            if step.barrier:  # on entry: whatever it does, it may already have done it when it fails or is stopped
+                self._pass_barrier_locked(step, attempt)
+
+    def _pass_barrier(self, step: Step, attempt: int) -> None:
+        """Passes the barrier inside ``step``'s attempt ``attempt`` (see `pass_barrier`)."""
+        with self._lock:
+            if self._current is not step or self._attempts.get(step.name) != attempt:
+                raise RuntimeError(f"pass_barrier() was called after {step.title} stopped running.")
+            self._pass_barrier_locked(step, attempt)
+
+    def _pass_barrier_locked(self, step: Step, attempt: int) -> None:
+        """Locks ``step`` and every step before it, once; the caller holds ``_lock``."""
+        index = self.workflow.index(step.name)
+        if index <= self._barrier:
+            return  # already passed here or later
+        self._barrier = index
+        self.events.append(BarrierPassed(step=step.name, attempt=attempt))
 
     def _end(self, step: Step, status: StepStatus) -> None:
         """Marks ``step`` as no longer running, with ``status``."""
@@ -563,8 +581,6 @@ class Run:
             self._outputs[step.name] = result
             self._summaries[step.name] = summary
             self._produced_by[step.name] = attempt
-            if step.barrier:
-                self._barrier = max(self._barrier, self.workflow.index(step.name))
             self.events.append(
                 StepFinished(step=step.name, summary=summary, attempt=attempt, inputs=inputs, output_sha256=sha256)
             )
@@ -973,7 +989,7 @@ class Run:
     def go_back(self, target: str) -> Ack | Rejected:
         """Goes back to step ``target``: it and its dependents run again.
 
-        Rejected when ``target`` has not run, is locked by a completed barrier, or the current step is busy and
+        Rejected when ``target`` has not run, is locked by a passed barrier, or the current step is busy and
         cannot be interrupted (only ``cancellable`` async steps can be).
 
         Args:

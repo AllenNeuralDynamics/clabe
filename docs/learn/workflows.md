@@ -47,7 +47,7 @@ stateDiagram-v2
   failed --> running: Retry
   pending --> skipped: condition false / declined
   done --> pending: Go back
-  done --> locked: a later barrier ran
+  done --> locked: a later barrier was passed
 ```
 
 **Go back** re-runs a step and only what depends on it. Going back to `rig` here re-runs the highlighted steps:
@@ -63,6 +63,40 @@ flowchart LR
 
 Users go back from any client; code can `raise GoBack("session")`.
 
+## Barriers { #barriers }
+
+Some steps do something that cannot be redone: they start an acquisition, deliver a reward, register the session.
+Once the run passes such a step's **barrier**, neither it nor any step before it can run again. Going back to them
+is refused, and a failure only offers Retry or Abort.
+
+A `barrier=True` step passes its barrier **as it starts**, since it may fail or be stopped after it has already
+acted. Ask for confirmation in the step before it:
+
+```python
+@wf.step
+def confirm(run: Run, rig: MyRig) -> None:
+    if not run.ask(ConfirmRequest(label=f"Start the session on {rig.name}?")):
+        raise GoBack("rig")
+
+
+@wf.step(barrier=True)
+def acquire(rig: MyRig) -> None: ...
+```
+
+When the point of no return is partway through a step, call
+[`pass_barrier`][clabe.workflow.pass_barrier] there instead. Until then, a failure still offers Go back:
+
+```python
+from clabe.workflow import pass_barrier
+
+
+@wf.step
+def acquire(rig: MyRig) -> None:
+    rig.check()  # a failure here can still go back
+    pass_barrier()
+    rig.start_acquisition()
+```
+
 ## Step options { #step-options }
 
 ```python
@@ -73,7 +107,7 @@ def qc(launcher: Launcher) -> QcReport: ...
 | Option | Effect |
 |---|---|
 | `title=` | The label clients show |
-| `barrier=True` | Once it ran, neither it nor anything before it can run again |
+| `barrier=True` | Once it starts, neither it nor anything before it can run again ([barriers](#barriers)) |
 | `optional="…?"` | Asks first; declined outputs `None` (`optional_default=False` suggests "no") |
 | `when=` | Runs only when a condition on earlier outputs holds ([below](#conditions)) |
 | `on_error="warn"` | A failure warns and continues with `None`, instead of Retry / Go back / Abort |

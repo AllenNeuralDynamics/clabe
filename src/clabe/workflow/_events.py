@@ -118,6 +118,18 @@ class StepSkipped(_Event):
     reason: SkipReason = "declined"
 
 
+class BarrierPassed(_Event):
+    """A barrier was passed inside ``step``: neither it nor any step before it can run again.
+
+    A ``barrier=True`` step passes it as it starts; any step can pass it mid-way with
+    [`pass_barrier`][clabe.workflow.pass_barrier].
+    """
+
+    type: Literal["barrier_passed"] = "barrier_passed"
+    step: str
+    attempt: int = 1
+
+
 class StepsInvalidated(_Event):
     """Completed steps were reset to pending by going back."""
 
@@ -284,6 +296,7 @@ Event = Annotated[
     | StepFailed
     | StepSkipped
     | StepsInvalidated
+    | BarrierPassed
     | ArtifactExported
     | PromptOpened
     | PromptClosed

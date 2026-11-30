@@ -4,7 +4,7 @@ from . import codecs
 from ._branches import BranchesStopped, concurrently
 from ._check import Issue, check_path, check_workflow
 from ._context import RunContext
-from ._control import Abort, GoBack
+from ._control import Abort, GoBack, pass_barrier
 from ._discovery import (
     ExperimentCallable,
     ExperimentInfo,
@@ -54,6 +54,7 @@ __all__ = [
     "export_artifact",
     "list_experiments",
     "load_module",
+    "pass_barrier",
     "select_workflow",
     "step_defaults",
 ]

@@ -216,6 +216,46 @@
         "title": "ArtifactExported",
         "type": "object"
       },
+      "BarrierPassed": {
+        "description": "A barrier was passed inside ``step``: neither it nor any step before it can run again.\n\nA ``barrier=True`` step passes it as it starts; any step can pass it mid-way with\n[`pass_barrier`][clabe.workflow.pass_barrier].",
+        "properties": {
+          "attempt": {
+            "default": 1,
+            "title": "Attempt",
+            "type": "integer"
+          },
+          "run_id": {
+            "default": "",
+            "title": "Run Id",
+            "type": "string"
+          },
+          "seq": {
+            "default": 0,
+            "title": "Seq",
+            "type": "integer"
+          },
+          "step": {
+            "title": "Step",
+            "type": "string"
+          },
+          "ts": {
+            "format": "date-time",
+            "title": "Ts",
+            "type": "string"
+          },
+          "type": {
+            "const": "barrier_passed",
+            "default": "barrier_passed",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "step"
+        ],
+        "title": "BarrierPassed",
+        "type": "object"
+      },
       "BranchEnded": {
         "description": "A branch of a step ended: done, failed (``error``), cancelled (stopped with the others), or skipped (the user\ncontinued without it after it failed).",
         "properties": {
@@ -2382,6 +2422,7 @@
                             "activity_output": "#/components/schemas/ActivityOutput",
                             "activity_started": "#/components/schemas/ActivityStarted",
                             "artifact_exported": "#/components/schemas/ArtifactExported",
+                            "barrier_passed": "#/components/schemas/BarrierPassed",
                             "branch_ended": "#/components/schemas/BranchEnded",
                             "branch_started": "#/components/schemas/BranchStarted",
                             "command_finished": "#/components/schemas/CommandFinished",
@@ -2430,6 +2471,9 @@
                           },
                           {
                             "$ref": "#/components/schemas/StepsInvalidated"
+                          },
+                          {
+                            "$ref": "#/components/schemas/BarrierPassed"
                           },
                           {
                             "$ref": "#/components/schemas/ArtifactExported"
