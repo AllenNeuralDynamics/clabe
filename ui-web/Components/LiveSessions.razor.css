@@ -11,7 +11,7 @@
     background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden;
 }
 .scroll { flex: 1; min-height: 0; overflow: auto; }
-.sessions { table-layout: fixed; min-width: 1380px; }
+.sessions { table-layout: fixed; min-width: 1468px; }
 .sessions th {
     height: 36px; padding: 0 var(--s3); font-size: var(--text-xs); font-weight: 600; color: var(--text-2);
     text-transform: uppercase; letter-spacing: 0.04em; text-align: left; z-index: 2;
@@ -31,6 +31,8 @@
 .c-dur { width: 84px; }
 .c-repo { width: auto; min-width: 180px; }
 .c-rep { width: 84px; }
+.c-open { width: 88px; text-align: right; }
+.open { height: 28px; padding: 0 var(--s2) 0 var(--s3); gap: 4px; font-size: var(--text-sm); }
 
 .prog { display: flex; align-items: center; gap: var(--s2); font-size: var(--text-xs); }
 .prog .bar { flex: 1; height: 4px; border-radius: 2px; background: var(--surface-2); overflow: hidden; }
@@ -61,3 +63,7 @@
 .sessions .c-start { position: sticky; left: 0; z-index: 1; background: var(--surface); box-shadow: 1px 0 0 var(--border); }
 .sessions th.c-start { z-index: 3; background: var(--surface-2); }
 .sessions tbody tr:hover td { background: var(--surface-2); }
+
+/* the open button stays in view while the details scroll sideways */
+.sessions .c-open { position: sticky; right: 0; z-index: 1; background: var(--surface); box-shadow: -1px 0 0 var(--border); }
+.sessions th.c-open { z-index: 3; background: var(--surface-2); }

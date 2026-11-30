@@ -49,6 +49,7 @@
                             <th class="c-progress">Progress</th>
                             <th class="c-dur">Duration</th>
                             <th class="c-repo">Repository</th>
+                            <th class="c-open"><span class="sr-only">Open</span></th>
                         </tr>
                     </thead>
                     <tbody>
@@ -80,6 +81,10 @@
                                         <span class="commit mono">@("@" + commit[..Math.Min(7, commit.Length)])</span>
                                     }
                                 </td>
+                                <td class="c-open">
+                                    <a class="btn sm open" href="@Hub.RigUrl(rig.Id, runPage: true)" aria-label="Open the run on @rig.Id"
+                                       @onclick:stopPropagation="true">Open <HubIcon Name="right" Size="13" /></a>
+                                </td>
                             </tr>
                         }
                     </tbody>
@@ -109,7 +114,8 @@
         new[] { rig.Id, rig.Hostname, rig.CompId, rig.RigId, s.Experiment, s.Subject, s.SessionId, s.Repository, s.CurrentStep, People(s) }
             .Any(v => v?.Contains(q, StringComparison.OrdinalIgnoreCase) == true);
 
-    private void Open(RigStatus rig) => Nav.NavigateTo(Hub.RigUrl(rig.Id, runPage: true));
+    // The hub has no Router, so a NavigateTo without forceLoad only rewrites the address bar: load the run's page.
+    private void Open(RigStatus rig) => Nav.NavigateTo(Hub.RigUrl(rig.Id, runPage: true), forceLoad: true);
 
     private void OnRowKey(KeyboardEventArgs e, RigStatus rig)
     {
