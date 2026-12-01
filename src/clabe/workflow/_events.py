@@ -118,14 +118,14 @@ class StepSkipped(_Event):
     reason: SkipReason = "declined"
 
 
-class BarrierPassed(_Event):
-    """A barrier was passed inside ``step``: neither it nor any step before it can run again.
+class StepIrreversible(_Event):
+    """``step`` reached its point of no return: neither it nor any step before it can run again.
 
-    A ``barrier=True`` step passes it as it starts; any step can pass it mid-way with
-    [`irreversible`][clabe.workflow.irreversible].
+    An ``irreversible=True`` step reaches it as it starts; any step can reach it mid-way by calling
+    [`irreversible()`][clabe.workflow.irreversible].
     """
 
-    type: Literal["barrier_passed"] = "barrier_passed"
+    type: Literal["step_irreversible"] = "step_irreversible"
     step: str
     attempt: int = 1
 
@@ -296,7 +296,7 @@ Event = Annotated[
     | StepFailed
     | StepSkipped
     | StepsInvalidated
-    | BarrierPassed
+    | StepIrreversible
     | ArtifactExported
     | PromptOpened
     | PromptClosed

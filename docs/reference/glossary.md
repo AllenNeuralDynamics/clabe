@@ -8,7 +8,7 @@
 | **Step** | A function in a workflow. Its name is the name of its output, and its parameters name its inputs. |
 | **Output** | The value a step returned. Later steps receive it through a parameter with the step's name. |
 | **Built-in** | A name any step can take without a step producing it: `launcher`, `run`. |
-| **Barrier** | A point of no return: once passed (as a `barrier=True` step starts, or at `irreversible()`), neither that step nor anything before it can run again. |
+| **Irreversible step** | A step that does something that cannot be redone. Once it starts (`irreversible=True`), or once it calls `irreversible()`, neither it nor anything before it can run again. |
 | **Optional step** | A step the run asks about first; declining skips it. |
 | **Conditional step** | A step with `when=`: runs only when its condition on earlier outputs holds. |
 | **Branch** | One of several functions a step runs at once with `concurrently`. Each branch fails and is retried on its own. |

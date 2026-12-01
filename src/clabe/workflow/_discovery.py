@@ -115,7 +115,7 @@ class StepInfo(BaseModel):
 
     name: str
     title: str
-    barrier: bool
+    irreversible: bool = False
     optional: str | None
     conditional: bool = False
 
@@ -162,7 +162,7 @@ def list_experiments(path: str | Path) -> ExperimentListing:
                 StepInfo(
                     name=s.name,
                     title=s.title,
-                    barrier=s.barrier,
+                    irreversible=s.irreversible,
                     optional=s.optional,
                     conditional=s.when is not None,
                 )

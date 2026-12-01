@@ -3,7 +3,7 @@
 Each function here builds a step for [`Workflow.step`][clabe.workflow.Workflow.step]. The built step is a plain
 function whose parameters wire it to other steps by name — ``session`` (a `Session`),
 ``rig`` (anything with a ``data_directory``) and the built-in ``launcher`` — and which carries sensible default
-options (``register`` is a barrier, ``waterlog`` only warns when it fails); options given when declaring it win:
+options (``register`` is irreversible, ``waterlog`` only warns when it fails); options given when declaring it win:
 
 ```python
 wf = Workflow("vr-foraging")
@@ -11,7 +11,7 @@ wf.step(steps.session())
 ...                                         # store, trainer_state, rig, ...
 wf.step(steps.review("session", "trainer_state", back_to="session"))
 wf.step(steps.preflight(checks.free_space(200e9), checks.exists(SHARE)))
-wf.step(steps.register())                   # barrier: nothing before it can run again
+wf.step(steps.register())                   # irreversible: nothing before it can run again
 ...                                         # run the task, transfer the data
 ```
 """
@@ -141,13 +141,13 @@ def free_space(minimum_bytes: float, *, directory: Callable[[Any], os.PathLike] 
 
 
 def register(*, directory: Callable[[Any], os.PathLike] | None = None) -> Callable[..., Path]:
-    """A ``register`` step (a barrier) creating the session's data directory; returns it.
+    """A ``register`` step (irreversible) creating the session's data directory; returns it.
 
     Args:
         directory: Where the data goes, from the ``rig``; by default ``rig.data_directory``.
     """
 
-    @step_defaults(title="Register session", barrier=True)
+    @step_defaults(title="Register session", irreversible=True)
     def register(launcher: Launcher, session: Session, rig: Any) -> Path:
         launcher.register_session(session, directory(rig) if directory is not None else rig.data_directory)
         return launcher.session_directory

@@ -6,7 +6,7 @@ import pytest
 from clabe.ui import ConfirmRequest
 from clabe.workflow import Ack, GoBack, Rejected, Run, RunStatus, Workflow, concurrently, irreversible
 from clabe.workflow._control import GoBackRejected
-from clabe.workflow.events import BarrierPassed, Notify, PromptClosed, PromptOpened, RunFinished, StepsInvalidated
+from clabe.workflow.events import Notify, PromptClosed, PromptOpened, RunFinished, StepIrreversible, StepsInvalidated
 
 from ._helpers import events_of, execute
 
@@ -68,10 +68,10 @@ def test_client_go_back_cancels_the_open_prompt():
     assert calls == ["session", "rig", "confirm", "rig", "confirm", "register"]
 
 
-def test_cannot_go_back_past_a_completed_barrier():
+def test_cannot_go_back_past_an_irreversible_step():
     wf = Workflow("demo")
     wf.step(lambda: None, name="a")
-    wf.step(lambda: None, name="b", barrier=True)
+    wf.step(lambda: None, name="b", irreversible=True)
     wf.step(lambda run: run.ask(ConfirmRequest(label="?")), name="c")
 
     def try_back(run, event):
@@ -80,15 +80,15 @@ def test_cannot_go_back_past_a_completed_barrier():
     _, client = execute(wf, [try_back])
 
     back_a, back_b, answered = client.results[0]
-    assert isinstance(back_a, Rejected) and "barrier" in back_a.reason
+    assert isinstance(back_a, Rejected) and "irreversible" in back_a.reason
     assert isinstance(back_b, Rejected)
     assert answered == Ack()
 
 
-def test_a_barrier_step_locks_as_it_starts():
+def test_an_irreversible_step_locks_as_it_starts():
     wf = Workflow("demo")
     wf.step(lambda: None, name="a")
-    wf.step(lambda run: run.ask(ConfirmRequest(label="?")), name="b", barrier=True)
+    wf.step(lambda run: run.ask(ConfirmRequest(label="?")), name="b", irreversible=True)
 
     def try_back(run, event):
         locked = [(s.name, s.locked) for s in run.state().steps]
@@ -98,21 +98,21 @@ def test_a_barrier_step_locks_as_it_starts():
 
     locked, back_a, back_b, back_target, answered = client.results[0]
     assert locked == [("a", True), ("b", True)]
-    assert isinstance(back_a, Rejected) and "barrier" in back_a.reason
-    assert isinstance(back_b, Rejected) and "barrier" in back_b.reason
+    assert isinstance(back_a, Rejected) and "irreversible" in back_a.reason
+    assert isinstance(back_b, Rejected) and "irreversible" in back_b.reason
     assert back_target is None
     assert answered == Ack()
-    passed, opened = events_of(run, BarrierPassed), events_of(run, PromptOpened)
+    passed, opened = events_of(run, StepIrreversible), events_of(run, PromptOpened)
     assert [(e.step, e.attempt) for e in passed] == [("b", 1)]
     assert passed[0].seq < opened[0].seq
 
 
-def test_a_failing_barrier_step_offers_retry_but_not_go_back():
+def test_a_failing_irreversible_step_offers_retry_but_not_go_back():
     calls = []
     wf = Workflow("demo")
     wf.step(lambda: None, name="a")
 
-    @wf.step(barrier=True)
+    @wf.step(irreversible=True)
     def b():
         calls.append("b")
         if len(calls) == 1:
@@ -122,27 +122,27 @@ def test_a_failing_barrier_step_offers_retry_but_not_go_back():
 
     assert [o["value"] for o in client.prompts[0].spec["options"]] == ["retry", "abort"]
     assert calls == ["b", "b"] and run.status is RunStatus.COMPLETED
-    assert len(events_of(run, BarrierPassed)) == 1  # the retry passes no new barrier
+    assert len(events_of(run, StepIrreversible)) == 1  # the retry locks nothing new
 
 
-def test_a_barrier_step_cannot_raise_go_back_to_an_earlier_step():
+def test_an_irreversible_step_cannot_raise_go_back_to_an_earlier_step():
     wf = Workflow("demo")
     wf.step(lambda: None, name="a")
 
-    @wf.step(barrier=True)
+    @wf.step(irreversible=True)
     def b():
         raise GoBack("a")
 
     run, client = execute(wf, ["abort"])
 
-    assert "barrier" in client.prompts[0].spec["label"]
+    assert "irreversible" in client.prompts[0].spec["label"]
     assert run.status is RunStatus.FAILED
 
 
-def test_a_declined_optional_barrier_step_does_not_lock():
+def test_a_declined_optional_irreversible_step_does_not_lock():
     wf = Workflow("demo")
     wf.step(lambda: None, name="a")
-    wf.step(lambda: None, name="b", barrier=True, optional="Run b?")
+    wf.step(lambda: None, name="b", irreversible=True, optional="Run b?")
     wf.step(lambda run: run.ask(ConfirmRequest(label="?")), name="c")
 
     def try_back(run, event):
@@ -151,7 +151,7 @@ def test_a_declined_optional_barrier_step_does_not_lock():
     run, client = execute(wf, [False, try_back, False, True])
 
     assert client.results[1] == Ack()
-    assert events_of(run, BarrierPassed) == []
+    assert events_of(run, StepIrreversible) == []
 
 
 def _check_then_act(failures: dict[str, int]) -> Workflow:
@@ -176,7 +176,7 @@ def test_a_failure_before_irreversible_still_offers_go_back():
 
     assert [o["value"] for o in client.prompts[0].spec["options"]] == ["retry", "back", "abort"]
     assert run.status is RunStatus.COMPLETED
-    assert [e.step for e in events_of(run, BarrierPassed)] == ["b"]
+    assert [e.step for e in events_of(run, StepIrreversible)] == ["b"]
 
 
 def test_a_failure_after_irreversible_offers_retry_but_not_go_back():
@@ -184,7 +184,7 @@ def test_a_failure_after_irreversible_offers_retry_but_not_go_back():
 
     assert [o["value"] for o in client.prompts[0].spec["options"]] == ["retry", "abort"]
     assert run.status is RunStatus.COMPLETED
-    assert [(e.step, e.attempt) for e in events_of(run, BarrierPassed)] == [("b", 1)]
+    assert [(e.step, e.attempt) for e in events_of(run, StepIrreversible)] == [("b", 1)]
     assert all(s.locked for s in run.state().steps)
 
 
@@ -203,9 +203,9 @@ def test_irreversible_mid_step_rejects_a_go_back_from_its_prompt():
 
     run, client = execute(wf, [lambda run, event: run.go_back("a"), True, back_then_answer])
 
-    assert client.results[0] == Ack()  # before the barrier: back to a, then b runs again
+    assert client.results[0] == Ack()  # before irreversible(): back to a, then b runs again
     rejected, answered = client.results[2]
-    assert isinstance(rejected, Rejected) and "barrier" in rejected.reason
+    assert isinstance(rejected, Rejected) and "irreversible" in rejected.reason
     assert answered == Ack()
     assert run.status is RunStatus.COMPLETED
 
@@ -223,20 +223,20 @@ def test_irreversible_works_inside_concurrent_branches():
 
     run, _ = execute(wf)
 
-    assert [e.step for e in events_of(run, BarrierPassed)] == ["b"]
+    assert [e.step for e in events_of(run, StepIrreversible)] == ["b"]
 
 
-def test_irreversible_after_a_later_barrier_does_nothing():
+def test_irreversible_in_an_already_locked_step_does_nothing():
     wf = Workflow("demo")
-    wf.step(lambda: None, name="a", barrier=True)
+    wf.step(lambda: None, name="a", irreversible=True)
     wf.step(irreversible, name="b")
 
     run, _ = execute(wf)
 
-    assert [e.step for e in events_of(run, BarrierPassed)] == ["a", "b"]
+    assert [e.step for e in events_of(run, StepIrreversible)] == ["a", "b"]
     wf2 = Workflow("demo")
     wf2.step(lambda: None, name="a")
-    wf2.step(lambda: None, name="b", barrier=True)
+    wf2.step(lambda: None, name="b", irreversible=True)
 
     @wf2.step
     def c():
@@ -244,7 +244,7 @@ def test_irreversible_after_a_later_barrier_does_nothing():
         irreversible()
 
     run2, _ = execute(wf2)
-    assert [e.step for e in events_of(run2, BarrierPassed)] == ["b", "c"]
+    assert [e.step for e in events_of(run2, StepIrreversible)] == ["b", "c"]
 
 
 def test_irreversible_outside_a_step_raises():

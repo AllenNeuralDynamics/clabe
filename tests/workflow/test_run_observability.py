@@ -50,7 +50,7 @@ def test_activities_stop_being_recorded_after_a_crashed_run():
 
 def test_state_snapshot_reports_steps_prompt_and_locks():
     wf = Workflow("demo")
-    wf.step(lambda: "x", name="a", barrier=True)
+    wf.step(lambda: "x", name="a", irreversible=True)
     wf.step(lambda run: run.ask(ConfirmRequest(label="?")), name="b")
     captured = {}
 

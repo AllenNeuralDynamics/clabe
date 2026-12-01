@@ -70,7 +70,7 @@ wf.step(
         checks.that(lambda task: task.trials * task.reward_ul <= 1000, "That is more than 1 mL of water."),
     )
 )
-wf.step(steps.register())  # creates the session folder; a barrier: nothing before it runs again
+wf.step(steps.register())  # creates the session folder; irreversible: nothing before it runs again
 
 _attempts = {"calibrate": 0}
 

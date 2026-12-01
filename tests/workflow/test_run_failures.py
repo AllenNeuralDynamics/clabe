@@ -206,14 +206,14 @@ def test_go_back_is_rejected_while_a_failed_run_is_finishing():
     assert results == [Rejected("The run is finishing.")]
 
 
-def test_a_go_back_locked_by_a_barrier_meanwhile_is_dropped_with_the_step_title():
+def test_a_go_back_locked_by_an_irreversible_step_meanwhile_is_dropped_with_the_step_title():
     wf = Workflow("demo")
     wf.step(lambda: None, name="pick_session")
-    wf.step(lambda: None, name="register", barrier=True)
+    wf.step(lambda: None, name="register", irreversible=True)
     run = Run(wf)
-    run._barrier = 1  # "register" completed after the go back was accepted
+    run._irreversible_through = 1  # "register" started after the go back was accepted
     run._pending = _Command("back", target="pick_session")
 
     run._apply_pending()
 
-    assert "Cannot go back to Pick session: a barrier has been passed." in [e.message for e in events_of(run, Notify)]
+    assert "Cannot go back to Pick session: Register is irreversible." in [e.message for e in events_of(run, Notify)]

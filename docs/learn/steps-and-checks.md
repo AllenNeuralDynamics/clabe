@@ -18,7 +18,7 @@ wf.step(steps.register())
 | `steps.review(*names, back_to=)` | Shows those outputs in one table; **Go back** re-runs `back_to` |
 | `steps.preflight(*checks)` | Runs every [check](#checks); fails once, listing each failure |
 | `steps.free_space(bytes)` | Fails when the data drive is short of space |
-| `steps.register()` | Creates the session's data folder (a barrier) |
+| `steps.register()` | Creates the session's data folder (irreversible) |
 | `steps.curriculum(before=, upload=)` | Runs the curriculum and saves its suggestion |
 | `steps.remote(computer_name)` | Connects to another rig PC ([Two PCs](../rigs/two-pcs.md)) |
 | `steps.waterlog(earned_water)` | Logs the water earned (only warns on failure) |

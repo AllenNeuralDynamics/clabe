@@ -145,9 +145,9 @@ public sealed record StepState(
     [property: JsonPropertyName("name")] string Name,
     [property: JsonPropertyName("title")] string Title,
     [property: JsonPropertyName("status")] string Status,
-    [property: JsonPropertyName("barrier")] bool Barrier,
     [property: JsonPropertyName("optional")] string? Optional,
     [property: JsonPropertyName("locked")] bool Locked,
+    [property: JsonPropertyName("irreversible")] bool Irreversible = false,
     [property: JsonPropertyName("summary")] string? Summary = null,
     [property: JsonPropertyName("conditional")] bool Conditional = false,
     [property: JsonPropertyName("skip_reason")] string? SkipReason = null);

@@ -2,6 +2,7 @@
 
 import enum
 import inspect
+import warnings
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from types import EllipsisType
@@ -48,10 +49,11 @@ class Step:
         func: The step function (sync or async).
         title: Human-readable title shown by frontends.
         params: The function's parameter names, resolved by name when the step runs.
-        barrier: Once started, neither this step nor any before it can run again: the run cannot go back to
-            them, even when this step fails (it can only be retried, or the run aborted). Put any confirmation in
-            the step before it. To lock at a later point inside a step, call
-            [`irreversible`][clabe.workflow.irreversible] there instead.
+        irreversible: The step does something that cannot be redone: once it starts, neither it nor any step
+            before it can run again. The run cannot go back to them, even when this step fails (it can only be
+            retried, or the run aborted). Put any confirmation in the step before it. When the point of no return
+            is partway through a step, call [`irreversible()`][clabe.workflow.irreversible] there instead.
+            (Formerly ``barrier``, still accepted with a deprecation warning.)
         on_error: ``"raise"`` pauses the run with Retry/Go back/Abort; ``"warn"`` notifies and continues
             with ``None`` as the step's output.
         on_failure: Which of Retry / Go back / Abort a failure offers (`OnFailure`; all by default). Aborting from
@@ -72,7 +74,7 @@ class Step:
     func: Callable[..., Any]
     title: str
     params: tuple[str, ...]
-    barrier: bool = False
+    irreversible: bool = False
     on_error: OnError = "raise"
     optional: str | None = None
     undo: Callable[[Any], Any] | None = None
@@ -88,11 +90,17 @@ class Step:
         """What must be produced by earlier steps: the step's inputs, then its condition's (without repeats)."""
         return tuple(dict.fromkeys(p for p in (*self.params, *self.when_params) if p not in BUILTINS))
 
+    @property
+    def barrier(self) -> bool:
+        """Deprecated: renamed `irreversible`."""
+        warnings.warn("Step.barrier is deprecated; use Step.irreversible.", DeprecationWarning, stacklevel=2)
+        return self.irreversible
+
     def options(self) -> dict[str, Any]:
         """The declaration options, as accepted by `Workflow.step`."""
         return {
             "title": self.title,
-            "barrier": self.barrier,
+            "irreversible": self.irreversible,
             "on_error": self.on_error,
             "optional": self.optional,
             "optional_default": self.optional_default,
@@ -114,14 +122,14 @@ _F = TypeVar("_F", bound=Callable[..., Any])
 
 
 def step_defaults(**options: Any) -> Callable[[_F], _F]:
-    """Gives a step function default options, e.g. a reusable step that should be a barrier.
+    """Gives a step function default options, e.g. a reusable step that is irreversible.
 
-    Options passed when the step is declared (``wf.step(func, barrier=False)``) override these. See `Step`
+    Options passed when the step is declared (``wf.step(func, irreversible=False)``) override these. See `Step`
     for the options.
     """
 
     def mark(func: _F) -> _F:
-        setattr(func, STEP_DEFAULTS, dict(options))
+        setattr(func, STEP_DEFAULTS, _renamed_options(options))
         return func
 
     return mark
@@ -130,9 +138,24 @@ def step_defaults(**options: Any) -> Callable[[_F], _F]:
 def make_step(func: "Callable[..., Any] | Step", /, **options: Any) -> Step:
     """Builds a `Step` from a function (its `step_defaults`, overridden by ``options``), or from a `Step` of another
     workflow (its name and options, overridden by ``options``)."""
+    options = _renamed_options(options)
     if isinstance(func, Step):
         return _build_step(func.func, **{"name": func.name, **func.options(), **options})
-    return _build_step(func, **{**getattr(func, STEP_DEFAULTS, {}), **options})
+    return _build_step(func, **{**_renamed_options(getattr(func, STEP_DEFAULTS, {})), **options})
+
+
+def _renamed_options(options: dict[str, Any]) -> dict[str, Any]:
+    """``options`` with the deprecated ``barrier`` renamed ``irreversible`` (warning about it).
+
+    Renamed in each set of options before they are merged, so an explicit ``barrier=False`` still overrides an
+    ``irreversible=True`` default.
+    """
+    if "barrier" not in options:
+        return dict(options)
+    warnings.warn("The step option barrier= is deprecated; use irreversible=.", DeprecationWarning, stacklevel=3)
+    renamed = {k: v for k, v in options.items() if k != "barrier"}
+    renamed.setdefault("irreversible", options["barrier"])
+    return renamed
 
 
 def _build_step(
@@ -140,7 +163,7 @@ def _build_step(
     *,
     name: str | None = None,
     title: str | None = None,
-    barrier: bool = False,
+    irreversible: bool = False,
     on_error: OnError = "raise",
     optional: str | None = None,
     optional_default: bool = True,
@@ -163,8 +186,8 @@ def _build_step(
         if not callable(when) or inspect.iscoroutinefunction(when):
             raise WorkflowDefinitionError(f"Step {step_name!r}: when must be a plain (not async) function.")
         when_params = _param_names(when, f"Step {step_name!r}: its condition")
-    if barrier and undo is not None:
-        raise WorkflowDefinitionError(f"Step {step_name!r} cannot be both a barrier and undoable.")
+    if irreversible and undo is not None:
+        raise WorkflowDefinitionError(f"Step {step_name!r} cannot be both irreversible and undoable.")
     if on_error not in ("raise", "warn"):
         raise WorkflowDefinitionError(f"Step {step_name!r}: on_error must be 'raise' or 'warn', got {on_error!r}.")
     _check_on_failure(step_name, on_failure, on_error)
@@ -182,7 +205,7 @@ def _build_step(
         func=func,
         title=title or step_name.replace("_", " ").capitalize(),
         params=tuple(params),
-        barrier=barrier,
+        irreversible=irreversible,
         on_error=on_error,
         optional=optional,
         optional_default=optional_default,
@@ -248,7 +271,7 @@ class Workflow:
         @wf.step
         def session(launcher) -> Session: ...
 
-        @wf.step(barrier=True)
+        @wf.step(irreversible=True)
         def register(launcher, session) -> None: ...
         ```
 
@@ -283,7 +306,7 @@ class Workflow:
         return self._steps
 
     def step(self, func: "Callable[..., Any] | Step | None" = None, /, **options: Any) -> Any:
-        """Declares a step. Use as ``@wf.step`` or ``@wf.step(title=..., barrier=True, ...)``.
+        """Declares a step. Use as ``@wf.step`` or ``@wf.step(title=..., irreversible=True, ...)``.
 
         The decorated function is returned unchanged, so steps stay testable as plain functions.
         Every parameter must name an earlier step or a built-in (``launcher``, ``run``), even one with a
@@ -413,6 +436,7 @@ class Workflow:
         """
         position = self.index(name)
         steps = list(self._steps)
+        options = _renamed_options(options)  # before merging with the old step's options
         if isinstance(func, Step):  # a step of another workflow brings its own options
             steps[position] = make_step(func, **{**options, "name": name})
         else:

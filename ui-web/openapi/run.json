@@ -216,46 +216,6 @@
         "title": "ArtifactExported",
         "type": "object"
       },
-      "BarrierPassed": {
-        "description": "A barrier was passed inside ``step``: neither it nor any step before it can run again.\n\nA ``barrier=True`` step passes it as it starts; any step can pass it mid-way with\n[`irreversible`][clabe.workflow.irreversible].",
-        "properties": {
-          "attempt": {
-            "default": 1,
-            "title": "Attempt",
-            "type": "integer"
-          },
-          "run_id": {
-            "default": "",
-            "title": "Run Id",
-            "type": "string"
-          },
-          "seq": {
-            "default": 0,
-            "title": "Seq",
-            "type": "integer"
-          },
-          "step": {
-            "title": "Step",
-            "type": "string"
-          },
-          "ts": {
-            "format": "date-time",
-            "title": "Ts",
-            "type": "string"
-          },
-          "type": {
-            "const": "barrier_passed",
-            "default": "barrier_passed",
-            "title": "Type",
-            "type": "string"
-          }
-        },
-        "required": [
-          "step"
-        ],
-        "title": "BarrierPassed",
-        "type": "object"
-      },
       "BranchEnded": {
         "description": "A branch of a step ended: done, failed (``error``), cancelled (stopped with the others), or skipped (the user\ncontinued without it after it failed).",
         "properties": {
@@ -1939,6 +1899,46 @@
         "title": "StepFinished",
         "type": "object"
       },
+      "StepIrreversible": {
+        "description": "``step`` reached its point of no return: neither it nor any step before it can run again.\n\nAn ``irreversible=True`` step reaches it as it starts; any step can reach it mid-way by calling\n[`irreversible()`][clabe.workflow.irreversible].",
+        "properties": {
+          "attempt": {
+            "default": 1,
+            "title": "Attempt",
+            "type": "integer"
+          },
+          "run_id": {
+            "default": "",
+            "title": "Run Id",
+            "type": "string"
+          },
+          "seq": {
+            "default": 0,
+            "title": "Seq",
+            "type": "integer"
+          },
+          "step": {
+            "title": "Step",
+            "type": "string"
+          },
+          "ts": {
+            "format": "date-time",
+            "title": "Ts",
+            "type": "string"
+          },
+          "type": {
+            "const": "step_irreversible",
+            "default": "step_irreversible",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "step"
+        ],
+        "title": "StepIrreversible",
+        "type": "object"
+      },
       "StepSkipped": {
         "description": "A step was skipped: an optional step declined, or a conditional step whose condition did not hold.",
         "properties": {
@@ -2026,13 +2026,14 @@
       "StepState": {
         "description": "Snapshot of one step, for clients.",
         "properties": {
-          "barrier": {
-            "title": "Barrier",
-            "type": "boolean"
-          },
           "conditional": {
             "default": false,
             "title": "Conditional",
+            "type": "boolean"
+          },
+          "irreversible": {
+            "default": false,
+            "title": "Irreversible",
             "type": "boolean"
           },
           "locked": {
@@ -2092,7 +2093,6 @@
           "name",
           "title",
           "status",
-          "barrier",
           "optional",
           "locked"
         ],
@@ -2422,7 +2422,6 @@
                             "activity_output": "#/components/schemas/ActivityOutput",
                             "activity_started": "#/components/schemas/ActivityStarted",
                             "artifact_exported": "#/components/schemas/ArtifactExported",
-                            "barrier_passed": "#/components/schemas/BarrierPassed",
                             "branch_ended": "#/components/schemas/BranchEnded",
                             "branch_started": "#/components/schemas/BranchStarted",
                             "command_finished": "#/components/schemas/CommandFinished",
@@ -2438,6 +2437,7 @@
                             "run_started": "#/components/schemas/RunStarted",
                             "step_failed": "#/components/schemas/StepFailed",
                             "step_finished": "#/components/schemas/StepFinished",
+                            "step_irreversible": "#/components/schemas/StepIrreversible",
                             "step_skipped": "#/components/schemas/StepSkipped",
                             "step_started": "#/components/schemas/StepStarted",
                             "steps_invalidated": "#/components/schemas/StepsInvalidated"
@@ -2473,7 +2473,7 @@
                             "$ref": "#/components/schemas/StepsInvalidated"
                           },
                           {
-                            "$ref": "#/components/schemas/BarrierPassed"
+                            "$ref": "#/components/schemas/StepIrreversible"
                           },
                           {
                             "$ref": "#/components/schemas/ArtifactExported"

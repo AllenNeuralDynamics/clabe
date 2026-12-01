@@ -19,7 +19,7 @@ def rig(session: Session) -> MyRig:  # takes the `session` step's output
     return load_rig(session)
 
 
-@wf.step(title="Run Bonsai", barrier=True)
+@wf.step(title="Run Bonsai", irreversible=True)
 async def bonsai(launcher: Launcher, session: Session, rig: MyRig) -> None: ...
 ```
 
@@ -47,7 +47,7 @@ stateDiagram-v2
   failed --> running: Retry
   pending --> skipped: condition false / declined
   done --> pending: Go back
-  done --> locked: a later barrier was passed
+  done --> locked: an irreversible step started
 ```
 
 **Go back** re-runs a step and only what depends on it. Going back to `rig` here re-runs the highlighted steps:
@@ -63,13 +63,13 @@ flowchart LR
 
 Users go back from any client; code can `raise GoBack("session")`.
 
-## Barriers { #barriers }
+## Irreversible steps { #irreversible }
 
 Some steps do something that cannot be redone: they start an acquisition, deliver a reward, register the session.
-Once the run passes such a step's **barrier**, neither it nor any step before it can run again. Going back to them
-is refused, and a failure only offers Retry or Abort.
+Once such a step reaches its point of no return, neither it nor any step before it can run again. Going back to
+them is refused, and a failure only offers Retry or Abort.
 
-A `barrier=True` step passes its barrier **as it starts**, since it may fail or be stopped after it has already
+An `irreversible=True` step reaches it **as it starts**, since it may fail or be stopped after it has already
 acted. Ask for confirmation in the step before it:
 
 ```python
@@ -79,12 +79,12 @@ def confirm(run: Run, rig: MyRig) -> None:
         raise GoBack("rig")
 
 
-@wf.step(barrier=True)
+@wf.step(irreversible=True)
 def acquire(rig: MyRig) -> None: ...
 ```
 
 When the point of no return is partway through a step, call
-[`irreversible`][clabe.workflow.irreversible] there instead. Until then, a failure still offers Go back:
+[`irreversible()`][clabe.workflow.irreversible] there instead. Until then, a failure still offers Go back:
 
 ```python
 from clabe.workflow import irreversible
@@ -107,7 +107,7 @@ def qc(launcher: Launcher) -> QcReport: ...
 | Option | Effect |
 |---|---|
 | `title=` | The label clients show |
-| `barrier=True` | Once it starts, neither it nor anything before it can run again ([barriers](#barriers)) |
+| `irreversible=True` | Once it starts, neither it nor anything before it can run again ([irreversible steps](#irreversible)) |
 | `optional="…?"` | Asks first; declined outputs `None` (`optional_default=False` suggests "no") |
 | `when=` | Runs only when a condition on earlier outputs holds ([below](#conditions)) |
 | `on_error="warn"` | A failure warns and continues with `None`, instead of Retry / Go back / Abort |
