@@ -192,8 +192,11 @@ def open_in_browser(url: str) -> None:
     if sys.platform != "win32":
         webbrowser.open(url)
         return
+    # rundll32 leaves the run's job and asks the shell to open the URL, so the browser is not a child of the run.
+    # Not explorer.exe: when it cannot hand the URL to the desktop's shell (e.g. started by an elevated process),
+    # it drops it and opens the Documents folder.
     try:
-        start_detached(["explorer.exe", url])  # the shell opens it: the browser is not a child of this run
+        start_detached(["rundll32.exe", "url.dll,FileProtocolHandler", url])
     except OSError as exc:
         logger.debug("Could not open %s through the shell (%s); using webbrowser", url, exc)
         webbrowser.open(url)
