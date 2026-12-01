@@ -87,7 +87,7 @@
 
     public static string Describe(RunEvent e) => e.Type switch
     {
-        "step_started" or "step_skipped" => e.Step ?? "",
+        "step_started" or "step_skipped" or "step_irreversible" => e.Step ?? "",
         "step_finished" => e.Summary is null ? e.Step ?? "" : $"{e.Step}: {e.Summary}",
         "step_failed" => $"{e.Step}: {e.Error}",
         "steps_invalidated" => string.Join(", ", e.Steps ?? []),

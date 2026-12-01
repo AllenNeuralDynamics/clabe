@@ -3,7 +3,7 @@
 // a run that is not kept open ends at run_finished, after which the server ends the stream.
 const TYPES = [
   "run_started", "run_finished", "run_closing", "run_closed", "step_started", "step_finished", "step_failed",
-  "step_skipped", "steps_invalidated", "artifact_exported", "prompt_opened", "prompt_closed", "notify", "header",
+  "step_skipped", "steps_invalidated", "step_irreversible", "artifact_exported", "prompt_opened", "prompt_closed", "notify", "header",
   "activity_started", "activity_ended", "activity_output", "branch_started", "branch_ended",
   "command_finished", "record_resolved", "context_changed",
 ];

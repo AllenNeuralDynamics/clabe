@@ -1,5 +1,6 @@
 @* The step rail: progress, then each step with its status, duration and a short summary. A finished step that is not
-   locked behind a barrier can be clicked (or focused and Enter) to go back to it; one divider marks the barrier. *@
+   locked by an irreversible step can be clicked (or focused and Enter) to go back to it; one divider marks where the
+   locked steps end. *@
 
 <nav class="rail" aria-label="Steps">
     <div class="rail-head">
@@ -47,7 +48,7 @@
             </li>
             @if (step.Name == LastLocked)
             {
-                <li class="locked-divider" title="A barrier step has run: the steps above cannot run again">
+                <li class="locked-divider" title="An irreversible step has started: the steps above cannot run again">
                     <RunIcon Name="lock" Size="12" /> <span>Locked above</span>
                 </li>
             }
@@ -159,7 +160,7 @@
         var full = step.Summary is { } text && step.Status == "done" ? $"{text}\n" : "";
         var back = !step.Locked && step.Status is "done" or "skipped" or "failed"
             ? $"Go back to {RunText.Title(step)}: it and the steps depending on it run again"
-            : step.Locked ? "Locked: a later barrier step has run" : step.Name;
+            : step.Locked ? "Locked: an irreversible step has started" : step.Name;
         return skipped + full + back;
     }
 }

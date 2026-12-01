@@ -164,8 +164,8 @@ public sealed record Share(
 public sealed record StepInfo(
     [property: JsonPropertyName("name")] string Name,
     [property: JsonPropertyName("title")] string Title,
-    [property: JsonPropertyName("barrier")] bool Barrier,
     [property: JsonPropertyName("optional")] string? Optional,
+    [property: JsonPropertyName("irreversible")] bool Irreversible = false,
     [property: JsonPropertyName("conditional")] bool Conditional = false);
 
 /// <summary>Where a window on this machine reaches a run's terminal UI (see `clabe.daemon._terminal`).</summary>

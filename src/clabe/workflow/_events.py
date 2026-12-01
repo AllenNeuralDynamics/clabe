@@ -118,6 +118,18 @@ class StepSkipped(_Event):
     reason: SkipReason = "declined"
 
 
+class StepIrreversible(_Event):
+    """``step`` reached its point of no return: neither it nor any step before it can run again.
+
+    An ``irreversible=True`` step reaches it as it starts; any step can reach it mid-way by calling
+    [`irreversible()`][clabe.workflow.irreversible].
+    """
+
+    type: Literal["step_irreversible"] = "step_irreversible"
+    step: str
+    attempt: int = 1
+
+
 class StepsInvalidated(_Event):
     """Completed steps were reset to pending by going back."""
 
@@ -284,6 +296,7 @@ Event = Annotated[
     | StepFailed
     | StepSkipped
     | StepsInvalidated
+    | StepIrreversible
     | ArtifactExported
     | PromptOpened
     | PromptClosed

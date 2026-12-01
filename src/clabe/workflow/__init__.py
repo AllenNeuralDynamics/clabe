@@ -4,7 +4,7 @@ from . import codecs
 from ._branches import BranchesStopped, concurrently
 from ._check import Issue, check_path, check_workflow
 from ._context import RunContext
-from ._control import Abort, GoBack
+from ._control import Abort, GoBack, irreversible
 from ._discovery import (
     ExperimentCallable,
     ExperimentInfo,
@@ -52,6 +52,7 @@ __all__ = [
     "collect_workflows",
     "concurrently",
     "export_artifact",
+    "irreversible",
     "list_experiments",
     "load_module",
     "select_workflow",

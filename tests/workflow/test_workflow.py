@@ -2,7 +2,7 @@ import functools
 
 import pytest
 
-from clabe.workflow import LocalClient, Run, Workflow, WorkflowDefinitionError
+from clabe.workflow import LocalClient, Run, Workflow, WorkflowDefinitionError, step_defaults
 from tests.conftest import MockClient
 
 
@@ -21,7 +21,7 @@ def _demo() -> Workflow:
     def confirm(session):
         return None
 
-    @wf.step(barrier=True)
+    @wf.step(irreversible=True)
     def register(rig, confirm):
         return None
 
@@ -35,7 +35,7 @@ def test_steps_keep_declaration_order_titles_and_deps():
     assert wf.get("rig").deps == ("session",)
     assert wf.get("rig").title == "Rig config"
     assert wf.get("confirm").title == "Confirm"
-    assert wf.get("register").barrier
+    assert wf.get("register").irreversible
 
 
 def test_decorator_returns_the_plain_function():
@@ -111,9 +111,9 @@ def test_parameters_with_defaults_are_still_dependencies():
         def f(retries=3): ...
 
 
-def test_barrier_and_undo_are_exclusive():
-    with pytest.raises(WorkflowDefinitionError, match="barrier"):
-        Workflow("demo").step(lambda: None, name="a", barrier=True, undo=lambda out: None)
+def test_irreversible_and_undo_are_exclusive():
+    with pytest.raises(WorkflowDefinitionError, match="irreversible"):
+        Workflow("demo").step(lambda: None, name="a", irreversible=True, undo=lambda out: None)
 
 
 def test_cancellable_only_applies_to_async_steps():
@@ -147,7 +147,7 @@ def _vr() -> Workflow:
     @wf.step
     def rig(session): ...
 
-    @wf.step(barrier=True, title="Quality control")
+    @wf.step(irreversible=True, title="Quality control")
     def qc():
         return "qc"
 
@@ -195,7 +195,7 @@ def test_a_step_of_another_workflow_is_reused_with_its_options():
     recovery.step(vr.get("session"))
     recovery.step(vr.get("qc"), title="QC again")
     qc = recovery.get("qc")
-    assert (qc.func, qc.barrier, qc.title) == (vr.get("qc").func, True, "QC again")
+    assert (qc.func, qc.irreversible, qc.title) == (vr.get("qc").func, True, "QC again")
     recovery.insert_before("qc", vr.get("rig"))
     assert [s.name for s in recovery.steps] == ["session", "rig", "qc"]
 
@@ -203,13 +203,13 @@ def test_a_step_of_another_workflow_is_reused_with_its_options():
     other.step(lambda: 1, name="session")
     other.step(lambda: None, name="qc", title="Placeholder")
     other.replace("qc", vr.get("qc"))
-    assert other.get("qc").title == "Quality control" and other.get("qc").barrier
+    assert other.get("qc").title == "Quality control" and other.get("qc").irreversible
 
 
 def test_replace_keeps_the_original_options_unless_overridden():
     fip = _vr().variant("x").replace("qc", my_qc)
-    assert fip.get("qc").barrier and fip.get("qc").title == "Quality control"
-    assert not _vr().variant("y").replace("qc", my_qc, barrier=False).get("qc").barrier
+    assert fip.get("qc").irreversible and fip.get("qc").title == "Quality control"
+    assert not _vr().variant("y").replace("qc", my_qc, irreversible=False).get("qc").irreversible
 
 
 def test_insert_after_validates_wiring():
@@ -275,3 +275,40 @@ def test_concatenate_refuses_a_step_name_in_both():
     other.step(lambda: None, name="rig")
     with pytest.raises(WorkflowDefinitionError, match="both have step"):
         _vr().concatenate(other)
+
+
+def test_the_deprecated_barrier_option_still_makes_a_step_irreversible():
+    wf = Workflow("demo")
+    with pytest.warns(DeprecationWarning, match="irreversible="):
+        wf.step(lambda: None, name="a", barrier=True)
+    assert wf.get("a").irreversible
+    with pytest.warns(DeprecationWarning, match="Step.irreversible"):
+        assert wf.get("a").barrier
+
+
+def test_an_explicit_deprecated_barrier_false_overrides_an_irreversible_default():
+    @step_defaults(irreversible=True)
+    def register():
+        return None
+
+    wf = Workflow("demo")
+    with pytest.warns(DeprecationWarning):
+        wf.step(register, barrier=False)
+    assert not wf.get("register").irreversible
+    other = Workflow("demo")
+    other.step(register)
+    with pytest.warns(DeprecationWarning):
+        other.replace("register", register, barrier=False)
+    assert not other.get("register").irreversible
+
+
+def test_deprecated_barrier_step_defaults_are_renamed():
+    with pytest.warns(DeprecationWarning):
+
+        @step_defaults(barrier=True)
+        def register():
+            return None
+
+    wf = Workflow("demo")
+    wf.step(register)
+    assert wf.get("register").irreversible

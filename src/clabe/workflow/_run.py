@@ -54,6 +54,7 @@ from ._events import (
     SkipReason,
     StepFailed,
     StepFinished,
+    StepIrreversible,
     StepsInvalidated,
     StepSkipped,
     StepStarted,
@@ -105,7 +106,7 @@ class StepState(BaseModel):
     name: str
     title: str
     status: StepStatus
-    barrier: bool
+    irreversible: bool = False
     optional: str | None
     locked: bool
     summary: str | None = None
@@ -349,7 +350,7 @@ class Run:
         self._skip_reasons: dict[str, SkipReason] = {}
         self._produced_by: dict[str, int] = {}  # step -> attempt whose output is current (0: skipped)
         self._artifacts: dict[tuple[str, int], list[str]] = {}
-        self._barrier = -1
+        self._irreversible_through = -1  # index of the last step that reached its point of no return
         self._current: Step | None = None
         self._prompt: _OpenPrompt | None = None
         self._pending: _Command | None = None
@@ -542,6 +543,23 @@ class Run:
             self._steps[step.name] = StepStatus.RUNNING
             self._current = step
             self.events.append(StepStarted(step=step.name, attempt=attempt))
+            if step.irreversible:  # on entry: it may already have acted when it fails or is stopped
+                self._make_irreversible_locked(step, attempt)
+
+    def _make_irreversible(self, step: Step, attempt: int) -> None:
+        """``step``'s attempt ``attempt`` reached its point of no return (see `irreversible`)."""
+        with self._lock:
+            if self._current is not step or self._attempts.get(step.name) != attempt:
+                raise RuntimeError(f"irreversible() was called after {step.title} stopped running.")
+            self._make_irreversible_locked(step, attempt)
+
+    def _make_irreversible_locked(self, step: Step, attempt: int) -> None:
+        """Locks ``step`` and every step before it, once; the caller holds ``_lock``."""
+        index = self.workflow.index(step.name)
+        if index <= self._irreversible_through:
+            return  # already locked here or later
+        self._irreversible_through = index
+        self.events.append(StepIrreversible(step=step.name, attempt=attempt))
 
     def _end(self, step: Step, status: StepStatus) -> None:
         """Marks ``step`` as no longer running, with ``status``."""
@@ -563,8 +581,6 @@ class Run:
             self._outputs[step.name] = result
             self._summaries[step.name] = summary
             self._produced_by[step.name] = attempt
-            if step.barrier:
-                self._barrier = max(self._barrier, self.workflow.index(step.name))
             self.events.append(
                 StepFinished(step=step.name, summary=summary, attempt=attempt, inputs=inputs, output_sha256=sha256)
             )
@@ -973,7 +989,7 @@ class Run:
     def go_back(self, target: str) -> Ack | Rejected:
         """Goes back to step ``target``: it and its dependents run again.
 
-        Rejected when ``target`` has not run, is locked by a completed barrier, or the current step is busy and
+        Rejected when ``target`` has not run, is locked by an irreversible step, or the current step is busy and
         cannot be interrupted (only ``cancellable`` async steps can be).
 
         Args:
@@ -1075,17 +1091,27 @@ class Run:
         if target not in self._steps:
             return f"There is no step named {target!r}."
         title = self.workflow.get(target).title
-        if self.workflow.index(target) <= self._barrier:
-            return f"Cannot go back to {title}: a barrier has been passed."
+        if (locked := self._locked_rejection(target)) is not None:
+            return locked
         is_current = self._current is not None and self._current.name == target
         if self._steps[target] is StepStatus.PENDING and not is_current:
             return f"Cannot go back to {title}: it has not run yet."
         return None
 
+    def _locked_rejection(self, target: str) -> str | None:
+        """Why ``target`` is locked by an irreversible step, or ``None``; the caller holds ``_lock``."""
+        if self.workflow.index(target) > self._irreversible_through:
+            return None
+        title = self.workflow.get(target).title
+        cause = self.workflow.steps[self._irreversible_through]
+        if cause.name == target:
+            return f"Cannot go back to {title}: it is irreversible."
+        return f"Cannot go back to {title}: {cause.title} is irreversible."
+
     def _default_back_target(self, step: Step) -> str | None:
-        """The nearest step before ``step`` that has run and is not locked by a barrier."""
+        """The nearest step before ``step`` that has run and is not locked by an irreversible step."""
         with self._lock:
-            earlier = self.workflow.steps[self._barrier + 1 : self.workflow.index(step.name)]
+            earlier = self.workflow.steps[self._irreversible_through + 1 : self.workflow.index(step.name)]
             for candidate in reversed(earlier):
                 if self._steps[candidate.name] is not StepStatus.PENDING:
                     return candidate.name
@@ -1120,9 +1146,10 @@ class Run:
         if command is None:
             return
         assert command.target is not None
-        if self.workflow.index(command.target) <= self._barrier:
-            title = self.workflow.get(command.target).title
-            self.notify(f"Cannot go back to {title}: a barrier has been passed.", MessageLevel.WARNING)
+        with self._lock:
+            locked = self._locked_rejection(command.target)
+        if locked is not None:
+            self.notify(locked, MessageLevel.WARNING)
             return
         self._rewind(command.target)
 
@@ -1387,9 +1414,9 @@ class Run:
                     name=step.name,
                     title=step.title,
                     status=self._steps[step.name],
-                    barrier=step.barrier,
+                    irreversible=step.irreversible,
                     optional=step.optional,
-                    locked=index <= self._barrier,
+                    locked=index <= self._irreversible_through,
                     summary=self._summaries.get(step.name),
                     conditional=step.when is not None,
                     skip_reason=self._skip_reasons.get(step.name),

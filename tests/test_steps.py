@@ -39,12 +39,12 @@ class TestStepDefaults:
         wf.step(lambda: _Rig(name="r", data_directory=Path(".")), name="rig")
         wf.step(lambda: "s", name="session")
         wf.step(steps.register())
-        assert wf.get("register").barrier and wf.get("register").title == "Register session"
+        assert wf.get("register").irreversible and wf.get("register").title == "Register session"
         other = Workflow("other")
         other.step(lambda: 1, name="rig")
         other.step(lambda: 2, name="session")
-        other.step(steps.register(), barrier=False, title="Make the folder")
-        assert not other.get("register").barrier and other.get("register").title == "Make the folder"
+        other.step(steps.register(), irreversible=False, title="Make the folder")
+        assert not other.get("register").irreversible and other.get("register").title == "Make the folder"
 
     def test_any_function_can_carry_defaults(self):
         @step_defaults(on_error="warn")

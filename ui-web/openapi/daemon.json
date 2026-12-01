@@ -920,13 +920,14 @@
       "StepInfo": {
         "description": "A step as listed by `list_experiments`.",
         "properties": {
-          "barrier": {
-            "title": "Barrier",
-            "type": "boolean"
-          },
           "conditional": {
             "default": false,
             "title": "Conditional",
+            "type": "boolean"
+          },
+          "irreversible": {
+            "default": false,
+            "title": "Irreversible",
             "type": "boolean"
           },
           "name": {
@@ -952,7 +953,6 @@
         "required": [
           "name",
           "title",
-          "barrier",
           "optional"
         ],
         "title": "StepInfo",
