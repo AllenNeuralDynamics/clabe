@@ -217,7 +217,7 @@
         "type": "object"
       },
       "BarrierPassed": {
-        "description": "A barrier was passed inside ``step``: neither it nor any step before it can run again.\n\nA ``barrier=True`` step passes it as it starts; any step can pass it mid-way with\n[`pass_barrier`][clabe.workflow.pass_barrier].",
+        "description": "A barrier was passed inside ``step``: neither it nor any step before it can run again.\n\nA ``barrier=True`` step passes it as it starts; any step can pass it mid-way with\n[`irreversible`][clabe.workflow.irreversible].",
         "properties": {
           "attempt": {
             "default": 1,

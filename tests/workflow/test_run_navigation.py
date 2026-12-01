@@ -4,7 +4,7 @@ import threading
 import pytest
 
 from clabe.ui import ConfirmRequest
-from clabe.workflow import Ack, GoBack, Rejected, Run, RunStatus, Workflow, concurrently, pass_barrier
+from clabe.workflow import Ack, GoBack, Rejected, Run, RunStatus, Workflow, concurrently, irreversible
 from clabe.workflow._control import GoBackRejected
 from clabe.workflow.events import BarrierPassed, Notify, PromptClosed, PromptOpened, RunFinished, StepsInvalidated
 
@@ -163,7 +163,7 @@ def _check_then_act(failures: dict[str, int]) -> Workflow:
         if failures["before"]:
             failures["before"] -= 1
             raise RuntimeError("check failed")
-        pass_barrier()
+        irreversible()
         if failures["after"]:
             failures["after"] -= 1
             raise RuntimeError("acting failed")
@@ -171,7 +171,7 @@ def _check_then_act(failures: dict[str, int]) -> Workflow:
     return wf
 
 
-def test_a_failure_before_pass_barrier_still_offers_go_back():
+def test_a_failure_before_irreversible_still_offers_go_back():
     run, client = execute(_check_then_act({"before": 1, "after": 0}), ["back"])
 
     assert [o["value"] for o in client.prompts[0].spec["options"]] == ["retry", "back", "abort"]
@@ -179,7 +179,7 @@ def test_a_failure_before_pass_barrier_still_offers_go_back():
     assert [e.step for e in events_of(run, BarrierPassed)] == ["b"]
 
 
-def test_a_failure_after_pass_barrier_offers_retry_but_not_go_back():
+def test_a_failure_after_irreversible_offers_retry_but_not_go_back():
     run, client = execute(_check_then_act({"before": 0, "after": 1}), ["retry"])
 
     assert [o["value"] for o in client.prompts[0].spec["options"]] == ["retry", "abort"]
@@ -188,14 +188,14 @@ def test_a_failure_after_pass_barrier_offers_retry_but_not_go_back():
     assert all(s.locked for s in run.state().steps)
 
 
-def test_pass_barrier_mid_step_rejects_a_go_back_from_its_prompt():
+def test_irreversible_mid_step_rejects_a_go_back_from_its_prompt():
     wf = Workflow("demo")
     wf.step(lambda: None, name="a")
 
     @wf.step
     def b(run):
         run.ask(ConfirmRequest(label="before"))
-        pass_barrier()
+        irreversible()
         run.ask(ConfirmRequest(label="after"))
 
     def back_then_answer(run, event):
@@ -210,14 +210,14 @@ def test_pass_barrier_mid_step_rejects_a_go_back_from_its_prompt():
     assert run.status is RunStatus.COMPLETED
 
 
-def test_pass_barrier_works_inside_concurrent_branches():
+def test_irreversible_works_inside_concurrent_branches():
     wf = Workflow("demo")
     wf.step(lambda: None, name="a")
 
     @wf.step
     async def b():
         async def branch():
-            pass_barrier()
+            irreversible()
 
         await concurrently(one=branch, two=branch)
 
@@ -226,10 +226,10 @@ def test_pass_barrier_works_inside_concurrent_branches():
     assert [e.step for e in events_of(run, BarrierPassed)] == ["b"]
 
 
-def test_pass_barrier_after_a_later_barrier_does_nothing():
+def test_irreversible_after_a_later_barrier_does_nothing():
     wf = Workflow("demo")
     wf.step(lambda: None, name="a", barrier=True)
-    wf.step(pass_barrier, name="b")
+    wf.step(irreversible, name="b")
 
     run, _ = execute(wf)
 
@@ -240,16 +240,16 @@ def test_pass_barrier_after_a_later_barrier_does_nothing():
 
     @wf2.step
     def c():
-        pass_barrier()
-        pass_barrier()
+        irreversible()
+        irreversible()
 
     run2, _ = execute(wf2)
     assert [e.step for e in events_of(run2, BarrierPassed)] == ["b", "c"]
 
 
-def test_pass_barrier_outside_a_step_raises():
+def test_irreversible_outside_a_step_raises():
     with pytest.raises(RuntimeError, match="inside a running step"):
-        pass_barrier()
+        irreversible()
 
 
 def test_undo_runs_when_an_undoable_step_is_invalidated():

@@ -51,7 +51,7 @@ class Step:
         barrier: Once started, neither this step nor any before it can run again: the run cannot go back to
             them, even when this step fails (it can only be retried, or the run aborted). Put any confirmation in
             the step before it. To lock at a later point inside a step, call
-            [`pass_barrier`][clabe.workflow.pass_barrier] there instead.
+            [`irreversible`][clabe.workflow.irreversible] there instead.
         on_error: ``"raise"`` pauses the run with Retry/Go back/Abort; ``"warn"`` notifies and continues
             with ``None`` as the step's output.
         on_failure: Which of Retry / Go back / Abort a failure offers (`OnFailure`; all by default). Aborting from

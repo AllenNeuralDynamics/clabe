@@ -6,7 +6,7 @@ from typing import Any
 from ._records import ACTIVE_STEP
 
 
-def pass_barrier() -> None:
+def irreversible() -> None:
     """Marks the point of no return of the running step: from now on, neither it nor any step before it can run again.
 
     Call it right before the step does something that cannot be redone, e.g. starting an acquisition or registering
@@ -27,13 +27,13 @@ def pass_barrier() -> None:
         @wf.step
         def acquire(run, rig):
             rig.check()  # a failure here still offers "Go back"
-            pass_barrier()
+            irreversible()
             rig.start_acquisition()
         ```
     """
     context = ACTIVE_STEP.get()
     if context is None:
-        raise RuntimeError("pass_barrier() can only be called from inside a running step.")
+        raise RuntimeError("irreversible() can only be called from inside a running step.")
     context.run._pass_barrier(context.step, context.attempt)
 
 

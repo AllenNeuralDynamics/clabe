@@ -84,16 +84,16 @@ def acquire(rig: MyRig) -> None: ...
 ```
 
 When the point of no return is partway through a step, call
-[`pass_barrier`][clabe.workflow.pass_barrier] there instead. Until then, a failure still offers Go back:
+[`irreversible`][clabe.workflow.irreversible] there instead. Until then, a failure still offers Go back:
 
 ```python
-from clabe.workflow import pass_barrier
+from clabe.workflow import irreversible
 
 
 @wf.step
 def acquire(rig: MyRig) -> None:
     rig.check()  # a failure here can still go back
-    pass_barrier()
+    irreversible()
     rig.start_acquisition()
 ```
 

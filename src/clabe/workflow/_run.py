@@ -547,10 +547,10 @@ class Run:
                 self._pass_barrier_locked(step, attempt)
 
     def _pass_barrier(self, step: Step, attempt: int) -> None:
-        """Passes the barrier inside ``step``'s attempt ``attempt`` (see `pass_barrier`)."""
+        """Passes the barrier inside ``step``'s attempt ``attempt`` (see `irreversible`)."""
         with self._lock:
             if self._current is not step or self._attempts.get(step.name) != attempt:
-                raise RuntimeError(f"pass_barrier() was called after {step.title} stopped running.")
+                raise RuntimeError(f"irreversible() was called after {step.title} stopped running.")
             self._pass_barrier_locked(step, attempt)
 
     def _pass_barrier_locked(self, step: Step, attempt: int) -> None:
