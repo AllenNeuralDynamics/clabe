@@ -120,3 +120,30 @@ def test_detached_apps_use_start_detached(monkeypatch):
     monkeypatch.setattr("clabe.apps._executors.start_detached", lambda cmd, **kw: started.append((cmd, kw)))
     LocalDetachedExecutor(cwd="C:/somewhere").run(Command(cmd=["waterlog.exe"], output_parser=identity_parser))
     assert started == [(["waterlog.exe"], {"cwd": "C:/somewhere", "env": None, "shell": False})]
+
+
+def test_open_in_browser_hands_the_url_to_the_shell_through_rundll32(monkeypatch):
+    started, opened = [], []
+    monkeypatch.setattr(_process.sys, "platform", "win32")
+    monkeypatch.setattr(_process, "start_detached", lambda args, **kw: started.append(args))
+    monkeypatch.setattr(_process.webbrowser, "open", opened.append)
+
+    _process.open_in_browser("http://localhost:8000/?token=a-b_c")
+
+    assert started == [["rundll32.exe", "url.dll,FileProtocolHandler", "http://localhost:8000/?token=a-b_c"]]
+    assert opened == []
+
+
+def test_open_in_browser_falls_back_to_webbrowser_when_rundll32_cannot_start(monkeypatch):
+    opened = []
+
+    def fail(args, **kw):
+        raise OSError("no rundll32")
+
+    monkeypatch.setattr(_process.sys, "platform", "win32")
+    monkeypatch.setattr(_process, "start_detached", fail)
+    monkeypatch.setattr(_process.webbrowser, "open", opened.append)
+
+    _process.open_in_browser("http://localhost:8000/")
+
+    assert opened == ["http://localhost:8000/"]
