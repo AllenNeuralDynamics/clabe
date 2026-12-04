@@ -197,11 +197,11 @@ def start_detached(args: Sequence[str], **kwargs: Any) -> subprocess.Popen:
             "%s could not leave this run's job (a job above it forbids it): it will end when the run ends", args[0]
         )
         process = subprocess.Popen(args, creationflags=flags, **kwargs)
-    if (inside := in_any_job(int(process._handle))) is not None:  # type: ignore[attr-defined]
-        if inside:
-            logger.warning("%s (pid %s) is still in a job: it may end with the run", args[0], process.pid)
+    if _own_job is not None:
+        if _own_job.contains(process.pid):
+            logger.warning("%s (pid %s) is still in this run's job: it will end with the run", args[0], process.pid)
         else:
-            logger.debug("%s (pid %s) started detached, outside any job", args[0], process.pid)
+            logger.debug("%s (pid %s) started detached, outside this run's job", args[0], process.pid)
     return process
 
 
@@ -213,20 +213,6 @@ def _without_secrets(env: Mapping[str, str] | None) -> dict[str, str]:
     """``env`` (this process's environment when ``None``) without `DETACHED_HIDDEN_ENV`."""
     source = os.environ if env is None else env
     return {k: v for k, v in source.items() if k.upper() not in DETACHED_HIDDEN_ENV}
-
-
-def in_any_job(process: int) -> bool | None:
-    """Whether the process of handle ``process`` is in any job (``None`` off Windows or when it cannot be told)."""
-    if sys.platform != "win32":
-        return None
-    import ctypes
-    from ctypes import wintypes
-
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    inside = wintypes.BOOL()
-    if not kernel32.IsProcessInJob(wintypes.HANDLE(process), None, ctypes.byref(inside)):
-        return None
-    return bool(inside.value)
 
 
 def open_in_browser(url: str) -> None:

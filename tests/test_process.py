@@ -84,19 +84,21 @@ def test_what_a_run_starts_ends_with_it_but_what_it_detaches(tmp_path):
 
 
 def test_a_detached_process_is_outside_every_job_and_has_no_secrets(tmp_path, monkeypatch):
-    """Started from a run in a job (as under the daemon), the detached process is in no job, without the tokens."""
+    """Started from a run in a job (as under the daemon), the detached process leaves the run's job and the daemon's,
+    without the tokens. (It may stay in a job above both, such as the CI runner's.)"""
     out = tmp_path / "result.json"
     script = _write(out) + textwrap.dedent(
         f"""
         import json, sys
-        from clabe._process import contain_children, in_any_job, start_detached
-        assert contain_children() is not None
+        from clabe._process import contain_children, start_detached
+        own = contain_children()
+        assert own is not None
         child = [sys.executable, "-c", "import json, os; print(json.dumps(sorted(os.environ)))"]
         detached = start_detached({_SLEEP!r})
         env_out = {str(tmp_path / "env.json")!r}
         with open(env_out, "w") as f:
             start_detached(child, stdout=f).wait()
-        write(json.dumps([detached.pid, in_any_job(int(detached._handle))]))
+        write(json.dumps([detached.pid, own.contains(detached.pid)]))
         """
     )
     monkeypatch.setenv("CLABE_TOKEN", "secret")
@@ -105,8 +107,9 @@ def test_a_detached_process_is_outside_every_job_and_has_no_secrets(tmp_path, mo
     run = _process.popen_in_job(job, [sys.executable, "-c", script])
     pid = None
     try:
-        pid, inside = json.loads(_written(out))
-        assert inside is False
+        pid, in_run_job = json.loads(_written(out))
+        assert in_run_job is False
+        assert not job.contains(pid)
         names = json.loads((tmp_path / "env.json").read_text())
         assert "CLABE_TOKEN" not in names and "DAEMON_CLABE_TOKEN" not in names
         assert "PATH" in {n.upper() for n in names}
@@ -130,12 +133,12 @@ def test_start_detached_warns_when_it_cannot_leave_the_job(monkeypatch, caplog):
             started.append(creationflags)
 
     monkeypatch.setattr(_process.subprocess, "Popen", _Popen)
-    monkeypatch.setattr(_process, "in_any_job", lambda handle: True)
+    monkeypatch.setattr(_process, "_own_job", type("_Job", (), {"contains": lambda self, pid: True})())
     with caplog.at_level("WARNING", logger=_process.__name__):
         _process.start_detached(["waterlog.exe"])
     assert started and not started[0] & _process._CREATE_BREAKAWAY_FROM_JOB
     assert "could not leave this run's job" in caplog.text
-    assert "is still in a job" in caplog.text
+    assert "is still in this run's job" in caplog.text
 
 
 def test_a_process_started_in_a_job_cannot_start_children_outside_it(tmp_path):
