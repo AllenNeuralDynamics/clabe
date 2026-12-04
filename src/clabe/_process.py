@@ -7,10 +7,11 @@ meant to outlive a run are started with `start_detached`, outside the job and th
 """
 
 import logging
+import os
 import subprocess
 import sys
 import webbrowser
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -174,17 +175,44 @@ def popen_in_job(job: Job | None, args: Sequence[str] | str, **kwargs: Any) -> s
 def start_detached(args: Sequence[str], **kwargs: Any) -> subprocess.Popen:
     """Starts ``args`` so that it outlives this process: outside its job and its console, in a session of its own.
 
-    For programs meant to stay open after the run that started them (Waterlog, a browser). Standard streams are
-    not inherited.
+    For programs meant to stay open after the run that started them (Waterlog, a browser). Standard streams and
+    other handles are not inherited, nor are the run's secret tokens (`DETACHED_HIDDEN_ENV`). On Windows, a
+    warning is logged when the program could not leave the run's job: it then ends with the run.
     """
     kwargs = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL} | kwargs
+    kwargs["close_fds"] = True
+    kwargs["env"] = _without_secrets(kwargs.get("env"))
     if sys.platform != "win32":
         return subprocess.Popen(args, start_new_session=True, **kwargs)
-    flags = kwargs.pop("creationflags", 0) | _DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+    flags = (
+        kwargs.pop("creationflags", 0)
+        | _DETACHED_PROCESS
+        | subprocess.CREATE_NEW_PROCESS_GROUP
+        | subprocess.CREATE_DEFAULT_ERROR_MODE
+    )
     try:
-        return subprocess.Popen(args, creationflags=flags | _CREATE_BREAKAWAY_FROM_JOB, **kwargs)
+        process = subprocess.Popen(args, creationflags=flags | _CREATE_BREAKAWAY_FROM_JOB, **kwargs)
     except PermissionError:  # in a job that does not allow leaving it (not one of clabe's): start it inside
-        return subprocess.Popen(args, creationflags=flags, **kwargs)
+        logger.warning(
+            "%s could not leave this run's job (a job above it forbids it): it will end when the run ends", args[0]
+        )
+        process = subprocess.Popen(args, creationflags=flags, **kwargs)
+    if _own_job is not None:
+        if _own_job.contains(process.pid):
+            logger.warning("%s (pid %s) is still in this run's job: it will end with the run", args[0], process.pid)
+        else:
+            logger.debug("%s (pid %s) started detached, outside this run's job", args[0], process.pid)
+    return process
+
+
+#: Environment variables a detached program does not get: credentials of the run and of the daemon.
+DETACHED_HIDDEN_ENV: tuple[str, ...] = ("CLABE_TOKEN", "DAEMON_CLABE_TOKEN")
+
+
+def _without_secrets(env: Mapping[str, str] | None) -> dict[str, str]:
+    """``env`` (this process's environment when ``None``) without `DETACHED_HIDDEN_ENV`."""
+    source = os.environ if env is None else env
+    return {k: v for k, v in source.items() if k.upper() not in DETACHED_HIDDEN_ENV}
 
 
 def open_in_browser(url: str) -> None:
