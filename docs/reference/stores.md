@@ -6,14 +6,14 @@ Every store backend clabe ships, how to combine them, and how to write one. [Con
 | --- | --- | --- | --- |
 | [`LocalFileStore`][clabe.stores.LocalFileStore] | any kind | Pick list over files | — |
 | [`MemoryStore`][clabe.stores.MemoryStore] | any kind | Pick list over records | — |
-| [`DataverseStore`][clabe.aind.dataverse.DataverseStore] | `trainer_state` only | Pick list over recent suggestions | `aind-services` |
+| [`CurriculumStore`][clabe.aind.curriculum.CurriculumStore] | `trainer_state` only | Pick list over recent suggestions | `aind-services` |
 | [`ConfiergeStore`][clabe.aind.confierge.ConfiergeStore] | one ficus namespace | Never | `aind-services` |
 | [`CompositeStore`][clabe.stores.CompositeStore] | whatever it routes | The routed backend's | — |
 
 ```mermaid
 flowchart LR
     C[CompositeStore] -->|"rig, task (default)"| L[LocalFileStore]
-    C -->|trainer_state| D[DataverseStore]
+    C -->|trainer_state| D[CurriculumStore]
 ```
 
 ## Kinds
@@ -50,25 +50,25 @@ What a write does:
 | Backend | A write… |
 | --- | --- |
 | `LocalFileStore` | Overwrites the file |
-| `MemoryStore`, `DataverseStore` | Appends |
+| `MemoryStore`, `CurriculumStore` | Appends |
 | `ConfiergeStore` | Goes to the ficus layer the scope names |
 
 ## CompositeStore: routing by kind
 
 ```python
 from clabe.stores import CompositeStore, Kind, LocalFileStore
-from clabe.aind.dataverse import DataverseStore
+from clabe.aind.curriculum import CurriculumStore
 
 RIG = Kind.from_rig(MyRigModel)
 SUGGESTION = Kind.from_trainer_state()
 
 store = CompositeStore(
     default=LocalFileStore(root=r"\\allen\aind\scratch\AindBehavior.db\MyProject"),
-    routes={"trainer_state": DataverseStore()},
+    routes={"trainer_state": CurriculumStore()},
 )
 
 rig = store.resolve(RIG)  # LocalFileStore (default)
-trainer_state = store.resolve(SUGGESTION)  # DataverseStore (routed by kind name)
+trainer_state = store.resolve(SUGGESTION)  # CurriculumStore (routed by kind name)
 store = store.scoped(subject="789012")  # narrows every backend
 ```
 
@@ -139,9 +139,9 @@ store.scoped(subject="123").list(MANIPULATOR)  # [ManipulatorPosition(x=0, y=0, 
 - A record written under a scope is only visible to reads with that scope. An unscoped record is visible to every
   read.
 
-## DataverseStore
+## CurriculumStore
 
-Trainer-state suggestions from Dataverse. Any other kind raises `LookupError`.
+Trainer-state suggestions from the [curriculum API](https://github.com/AllenInstitute/powerlims-api) (`/behavior_settings`). Any other kind raises `LookupError`.
 
 ```bash
 uv add "aind-clabe[aind-services]"
@@ -149,11 +149,11 @@ uv add "aind-clabe[aind-services]"
 
 ```python
 from clabe.stores import Kind
-from clabe.aind.dataverse import DataverseStore
+from clabe.aind.curriculum import CurriculumStore
 
 SUGGESTION = Kind.from_trainer_state()
 
-store = DataverseStore(history=5).scoped(subject="789012", task_name="MyTask")
+store = CurriculumStore(history=5).scoped(subject="789012", task_name="MyTask")
 trainer_state = store.resolve(SUGGESTION)
 store.write(SUGGESTION, next_trainer_state)
 ```
@@ -161,14 +161,13 @@ store.write(SUGGESTION, next_trainer_state)
 - `subject` and `task_name` must be in scope.
 - With `history=1` (the default), the store uses the latest suggestion without asking. A higher value offers a pick
   list.
-- `tenant_id`, `client_id` and `org` come from the `dataverse` section of `clabe.yml`. The username and password come
-  from KeePass (entry `svc_sipe`).
+- The endpoint needs no credentials, only access to the institute network.
+- `base_url` and `timeout` come from the `curriculum_api` section of `clabe.yml`:
 
 ```yaml
-dataverse:
-  tenant_id: "..."
-  client_id: "..."
-  org: "your-org"
+curriculum_api:
+  base_url: "https://lpcf1d2778.execute-api.us-west-2.amazonaws.com/v1/"
+  timeout: 10
 ```
 
 ## ConfiergeStore
