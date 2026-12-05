@@ -62,9 +62,11 @@ class CurriculumApiClient:
 
     @property
     def base_url(self) -> str:
+        """The configured base URL, normalized to end with a single slash."""
         return self.settings.base_url.rstrip("/") + "/"
 
     def _request(self, method: str, path: str, **kwargs: Any) -> requests.Response:
+        """Sends a request to ``path`` under the base URL and raises on an HTTP error status."""
         url = self.base_url + path
         response = self._session.request(method, url, timeout=self.settings.timeout, **kwargs)
         logger.debug("Curriculum API %s %s: %s", method, response.url, response.status_code)
