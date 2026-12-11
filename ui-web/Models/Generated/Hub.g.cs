@@ -128,11 +128,47 @@ public sealed record RigStatus(
     [property: JsonPropertyName("session")] SessionInfo? Session = null,
     [property: JsonPropertyName("seen_at")] DateTimeOffset? SeenAt = null,
     [property: JsonPropertyName("reports_waiting")] long ReportsWaiting = 0,
+    [property: JsonPropertyName("sessions_waiting")] long SessionsWaiting = 0,
+    [property: JsonPropertyName("run_id")] string? RunId = null,
     [property: JsonPropertyName("reports_stored")] long ReportsStored = 0,
     [property: JsonPropertyName("has_token")] bool HasToken = false,
     [property: JsonPropertyName("needs_token")] bool NeedsToken = false,
     [property: JsonPropertyName("frontend")] string? Frontend = null,
     [property: JsonPropertyName("moved_from")] string? MovedFrom = null);
+
+/// <summary>Sessions to delete.</summary>
+public sealed record SessionDeleteBody(
+    [property: JsonPropertyName("ids")] List<string> Ids);
+
+/// <summary>A session with its timeline.</summary>
+public sealed record SessionDetail(
+    [property: JsonPropertyName("run_id")] string RunId,
+    [property: JsonPropertyName("rig_id")] string? RigId = null,
+    [property: JsonPropertyName("hostname")] string? Hostname = null,
+    [property: JsonPropertyName("repository")] string? Repository = null,
+    [property: JsonPropertyName("experiment")] string? Experiment = null,
+    [property: JsonPropertyName("subject")] string? Subject = null,
+    [property: JsonPropertyName("session_id")] string? SessionId = null,
+    [property: JsonPropertyName("experimenter")] List<string>? Experimenter = null,
+    [property: JsonPropertyName("commit")] string? Commit = null,
+    [property: JsonPropertyName("clabe_version")] string? ClabeVersion = null,
+    [property: JsonPropertyName("status")] string Status = "running",
+    [property: JsonPropertyName("reason")] string? Reason = null,
+    [property: JsonPropertyName("current_step")] string? CurrentStep = null,
+    [property: JsonPropertyName("steps_done")] long? StepsDone = null,
+    [property: JsonPropertyName("steps_total")] long? StepsTotal = null,
+    [property: JsonPropertyName("started_at")] DateTimeOffset? StartedAt = null,
+    [property: JsonPropertyName("finished_at")] DateTimeOffset? FinishedAt = null,
+    [property: JsonPropertyName("first_seen_at")] DateTimeOffset? FirstSeenAt = null,
+    [property: JsonPropertyName("last_seen_at")] DateTimeOffset? LastSeenAt = null,
+    [property: JsonPropertyName("closed_by")] string? ClosedBy = null,
+    [property: JsonPropertyName("exit_code")] long? ExitCode = null,
+    [property: JsonPropertyName("origin")] string? Origin = null,
+    [property: JsonPropertyName("archived")] bool Archived = false,
+    [property: JsonPropertyName("received_at")] DateTimeOffset? ReceivedAt = null,
+    [property: JsonPropertyName("size")] long Size = 0,
+    [property: JsonPropertyName("reports")] long Reports = 0,
+    [property: JsonPropertyName("timeline")] List<TimelineEntry>? Timeline = null);
 
 /// <summary>What a run is about, as far as known so far: the hub lists it as a session.</summary>
 public sealed record SessionInfo(
@@ -154,6 +190,18 @@ public sealed record SessionInfo(
     [property: JsonPropertyName("experimenter")] List<string>? Experimenter = null,
     [property: JsonPropertyName("repository")] string? Repository = null,
     [property: JsonPropertyName("commit")] string? Commit = null);
+
+/// <summary>A page of sessions, and how many match in all.</summary>
+public sealed record SessionPage(
+    [property: JsonPropertyName("total")] long Total,
+    [property: JsonPropertyName("items")] List<StoredSession> Items);
+
+/// <summary>How much the stored sessions take, and the limits they are kept within.</summary>
+public sealed record SessionUsage(
+    [property: JsonPropertyName("sessions")] long Sessions,
+    [property: JsonPropertyName("bytes")] long Bytes,
+    [property: JsonPropertyName("retention_days")] double? RetentionDays,
+    [property: JsonPropertyName("max_bytes")] long? MaxBytes);
 
 /// <summary>A report's new status.</summary>
 public sealed record StatusBody(
@@ -179,6 +227,42 @@ public sealed record StoredReport(
     [property: JsonPropertyName("repository")] string? Repository = null,
     [property: JsonPropertyName("commit")] string? Commit = null,
     [property: JsonPropertyName("status")] string Status = "new");
+
+/// <summary>A session the hub has seen: what it was about, how far it got, and how it ended.</summary>
+public sealed record StoredSession(
+    [property: JsonPropertyName("run_id")] string RunId,
+    [property: JsonPropertyName("rig_id")] string? RigId = null,
+    [property: JsonPropertyName("hostname")] string? Hostname = null,
+    [property: JsonPropertyName("repository")] string? Repository = null,
+    [property: JsonPropertyName("experiment")] string? Experiment = null,
+    [property: JsonPropertyName("subject")] string? Subject = null,
+    [property: JsonPropertyName("session_id")] string? SessionId = null,
+    [property: JsonPropertyName("experimenter")] List<string>? Experimenter = null,
+    [property: JsonPropertyName("commit")] string? Commit = null,
+    [property: JsonPropertyName("clabe_version")] string? ClabeVersion = null,
+    [property: JsonPropertyName("status")] string Status = "running",
+    [property: JsonPropertyName("reason")] string? Reason = null,
+    [property: JsonPropertyName("current_step")] string? CurrentStep = null,
+    [property: JsonPropertyName("steps_done")] long? StepsDone = null,
+    [property: JsonPropertyName("steps_total")] long? StepsTotal = null,
+    [property: JsonPropertyName("started_at")] DateTimeOffset? StartedAt = null,
+    [property: JsonPropertyName("finished_at")] DateTimeOffset? FinishedAt = null,
+    [property: JsonPropertyName("first_seen_at")] DateTimeOffset? FirstSeenAt = null,
+    [property: JsonPropertyName("last_seen_at")] DateTimeOffset? LastSeenAt = null,
+    [property: JsonPropertyName("closed_by")] string? ClosedBy = null,
+    [property: JsonPropertyName("exit_code")] long? ExitCode = null,
+    [property: JsonPropertyName("origin")] string? Origin = null,
+    [property: JsonPropertyName("archived")] bool Archived = false,
+    [property: JsonPropertyName("received_at")] DateTimeOffset? ReceivedAt = null,
+    [property: JsonPropertyName("size")] long Size = 0,
+    [property: JsonPropertyName("reports")] long Reports = 0);
+
+/// <summary>A change the hub saw in a session (or in its rig) while polling.</summary>
+public sealed record TimelineEntry(
+    [property: JsonPropertyName("ts")] DateTimeOffset Ts,
+    [property: JsonPropertyName("state")] string State,
+    [property: JsonPropertyName("step")] string? Step = null,
+    [property: JsonPropertyName("detail")] string? Detail = null);
 
 /// <summary>A rig's own daemon token, or null to clear it.</summary>
 public sealed record TokenBody(

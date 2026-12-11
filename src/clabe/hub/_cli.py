@@ -30,11 +30,14 @@ class _RunHubCli(HubSettings, cli_kebab_case=True):
         from ._fleet import Fleet
         from ._registry import Registry
         from ._reports import ReportStore
+        from ._sessions import SessionStore
 
         _log_to_stdout(self.log_level)
         token = (self.token.get_secret_value() if self.token else None) or None
         reports = ReportStore(self.data_dir)
-        fleet = Fleet(self, reports=reports, registry=Registry(self.data_dir))
+        sessions = SessionStore(self.data_dir)
+        sessions.reindex()  # sessions whose files are kept but not in hub.db (e.g. a database lost or replaced)
+        fleet = Fleet(self, reports=reports, registry=Registry(self.data_dir), sessions=sessions)
         logger.info(
             "clabe hub %s on port %s (token %s), polling every %g s; data in %s",
             __version__,
@@ -42,6 +45,11 @@ class _RunHubCli(HubSettings, cli_kebab_case=True):
             "required" if token else "not set",
             self.poll_interval,
             self.data_dir.resolve(),
+        )
+        logger.info(
+            "Keeping sessions %s, up to %s",
+            f"{self.session_retention_days:g} days" if self.session_retention_days is not None else "forever",
+            f"{self.session_max_gb:g} GB" if self.session_max_gb is not None else "any size",
         )
         logger.info("Following %s rig(s): %s", len(fleet.rigs), ", ".join(sorted(fleet.rigs)) or "none yet")
         app = create_hub_app(fleet, token=token, self_url=f"http://127.0.0.1:{self.port}")

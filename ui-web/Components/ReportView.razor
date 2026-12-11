@@ -37,6 +37,10 @@
                     <button type="button" class="sm" @onclick="CopyLink" title="Copy this report's address, to share it">
                         <HubIcon Name="@(_copied ? "check" : "link")" Size="14" /> @(_copied ? "Link copied" : "Copy link")
                     </button>
+                    @if (Report.RunId is { Length: > 0 } runId)
+                    {
+                        <a class="btn sm" href="@SessionLink(runId)" title="The session this report is about: how it ended, and what the hub saw"><HubIcon Name="clock" Size="14" /> View session</a>
+                    }
                     <a class="btn sm" href="@Hub.ZipUrl(Report.ReportId)" download><HubIcon Name="download" Size="14" /> Download zip</a>
                     <button type="button" class="danger sm" @onclick="() => _confirm = true"><HubIcon Name="trash" Size="14" /> Delete</button>
                 }
@@ -186,6 +190,9 @@
             }
         }
     }
+
+    private string SessionLink(string runId) =>
+        Navigation.GetUriWithQueryParameters(new Dictionary<string, object?> { ["tab"] = "history", ["session"] = runId, ["report"] = null });
 
     private static string Or(string? value) => string.IsNullOrWhiteSpace(value) ? "—" : value;
 

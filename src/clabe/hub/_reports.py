@@ -200,6 +200,7 @@ class ReportStore:
         rig: str | None = None,
         experiment: str | None = None,
         status: ReportStatus | None = None,
+        run_id: str | None = None,
         q: str | None = None,
         sort: ReportSort = "created_at",
         order: Literal["asc", "desc"] = "desc",
@@ -212,6 +213,7 @@ class ReportStore:
             rig: Only from this rig.
             experiment: Only of this experiment.
             status: Only in this status.
+            run_id: Only about this run.
             q: Only those with this text (any case) in any text column.
             sort: The column to sort by.
             order: ``asc`` or ``desc``.
@@ -219,7 +221,7 @@ class ReportStore:
             offset: Skipping this many first.
         """
         where, args = [], []
-        for column, value in (("rig_id", rig), ("experiment", experiment), ("status", status)):
+        for column, value in (("rig_id", rig), ("experiment", experiment), ("status", status), ("run_id", run_id)):
             if value is not None:
                 where.append(f"{_quote(column)} = ?")
                 args.append(value)
@@ -266,6 +268,23 @@ class ReportStore:
         if deleted:
             logger.info("Deleted %s report(s) older than %s days", deleted, days)
         return deleted
+
+    def run_ids(self) -> set[str]:
+        """The runs some stored report is about."""
+        with self._lock:
+            rows = self._db.execute("SELECT DISTINCT run_id FROM reports WHERE run_id IS NOT NULL").fetchall()
+        return {r["run_id"] for r in rows}
+
+    def counts_by_run(self, run_ids: list[str]) -> dict[str, int]:
+        """How many reports are stored about each of ``run_ids`` (those with none are left out)."""
+        if not run_ids:
+            return {}
+        marks = ", ".join("?" * len(run_ids))
+        with self._lock:
+            rows = self._db.execute(
+                f"SELECT run_id, COUNT(*) AS n FROM reports WHERE run_id IN ({marks}) GROUP BY run_id", run_ids
+            ).fetchall()
+        return {r["run_id"]: r["n"] for r in rows}
 
     def counts_by_rig(self) -> dict[str, int]:
         """How many reports are stored for each rig."""

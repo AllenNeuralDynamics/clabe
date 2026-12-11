@@ -1,0 +1,268 @@
+@* One past session: how it ended and who closed it, what it was about, the issue reports about it, what the hub saw
+   as it went (its timeline), then the run's records from its archive. *@
+@inject HubApi Hub
+@inject IJSRuntime JS
+@inject NavigationManager Navigation
+
+<div class="sv">
+    <div class="crumbs">
+        <button type="button" class="ghost sm back" @onclick="() => OnBack.InvokeAsync()"><HubIcon Name="back" Size="14" /> History</button>
+        <span class="sep">/</span>
+        <span class="mono small muted truncate">@RunId</span>
+    </div>
+
+    @if (_session is null)
+    {
+        @if (_error is not null)
+        {
+            <div class="alert error" role="alert">@_error</div>
+        }
+        else
+        {
+            <div class="card loading-card subtle"><span class="spinner"></span> Loading the session…</div>
+        }
+    }
+    else
+    {
+        var s = _session;
+        <header class="head card">
+            <div class="title-row">
+                <div class="title">
+                    <h1>
+                        @(s.Experiment ?? "Session")
+                        <span class="chip @SessionText.StatusClass(s.Status)" title="@SessionText.StatusHint(s.Status)">@s.Status</span>
+                    </h1>
+                    <div class="meta small muted">
+                        @if ((s.StartedAt ?? s.FirstSeenAt) is { } start)
+                        {
+                            <span title="Started"><HubIcon Name="clock" Size="13" /> @ReportTime.Exact(start)</span>
+                        }
+                        <span title="How long it ran">@SessionText.Length(s)</span>
+                        @if (s.ClosedBy is { } by)
+                        {
+                            <span>closed by <strong>@by</strong></span>
+                        }
+                        @if (s.Origin is { } origin)
+                        {
+                            <span>@(origin == "terminal" ? "started from a terminal" : "launched by the daemon")</span>
+                        }
+                    </div>
+                </div>
+                <div class="actions">
+                    <button type="button" class="sm" @onclick="CopyLink" title="Copy this session's address, to share it">
+                        <HubIcon Name="@(_copied ? "check" : "link")" Size="14" /> @(_copied ? "Link copied" : "Copy link")
+                    </button>
+                    @if (s.Archived)
+                    {
+                        <a class="btn sm" href="@Hub.SessionZipUrl(s.RunId)" download><HubIcon Name="download" Size="14" /> Download archive</a>
+                    }
+                    <button type="button" class="danger sm" @onclick="() => _confirm = true"><HubIcon Name="trash" Size="14" /> Delete</button>
+                </div>
+            </div>
+
+            @if (!string.IsNullOrWhiteSpace(s.Reason))
+            {
+                <blockquote class="reason"><HubIcon Name="message" Size="15" /><p>@s.Reason</p></blockquote>
+            }
+
+            <dl class="facts">
+                <div><dt>Rig</dt><dd><span class="rig">@(s.RigId ?? "—")</span></dd></div>
+                <div><dt>Hostname</dt><dd>@Or(s.Hostname)</dd></div>
+                <div class="wide"><dt>Session</dt><dd class="mono">@Or(s.SessionId)</dd></div>
+                <div><dt>Subject</dt><dd>@Or(s.Subject)</dd></div>
+                <div><dt>Experimenter</dt><dd>@Or(SessionText.People(s.Experimenter))</dd></div>
+                <div><dt>Last step</dt><dd>@Or(s.CurrentStep)</dd></div>
+                <div><dt>Steps</dt><dd>@SessionText.Progress(s.StepsDone, s.StepsTotal)</dd></div>
+                <div class="wide"><dt>Repository</dt><dd>@Or(s.Repository)@if (s.Commit is { Length: > 0 } commit) {<span class="mono commit" title="@commit">@(" @ " + commit[..Math.Min(10, commit.Length)])</span>}</dd></div>
+                <div><dt>clabe</dt><dd class="mono">@Or(s.ClabeVersion)</dd></div>
+                <div><dt>Exit code</dt><dd class="mono">@(s.ExitCode?.ToString() ?? "—")</dd></div>
+                <div><dt>Last seen</dt><dd>@(s.LastSeenAt is { } seen ? ReportTime.Exact(seen) : "—")</dd></div>
+                <div class="wide"><dt>Run</dt><dd class="mono truncate" title="@s.RunId">@s.RunId</dd></div>
+            </dl>
+        </header>
+
+        @if (_error is not null)
+        {
+            <div class="alert error" role="alert">@_error</div>
+        }
+
+        <div class="columns">
+            <section class="card timeline" aria-labelledby="timeline-title">
+                <h2 id="timeline-title">What the hub saw</h2>
+                @if ((s.Timeline ?? []).Count == 0)
+                {
+                    <p class="subtle small">Nothing: the hub did not see this session while it ran.</p>
+                }
+                else
+                {
+                    <ol>
+                        @foreach (var entry in s.Timeline ?? [])
+                        {
+                            <li>
+                                <span class="ts tabular" title="@ReportTime.Exact(entry.Ts)">@ReportTime.Clock(entry.Ts)</span>
+                                <span class="chip @SessionText.StateClass(entry.State)">@entry.State</span>
+                                <span class="what">
+                                    @if (entry.Step is { Length: > 0 } step)
+                                    {
+                                        <span class="step">@step</span>
+                                    }
+                                    @if (entry.Detail is { Length: > 0 } detail)
+                                    {
+                                        <span class="detail" title="@detail">@detail</span>
+                                    }
+                                </span>
+                            </li>
+                        }
+                    </ol>
+                }
+            </section>
+
+            <section class="card linked" aria-labelledby="reports-title">
+                <h2 id="reports-title">Issue reports <span class="chip plain">@(_reports?.Count ?? 0)</span></h2>
+                @if (_reports is null)
+                {
+                    <p class="subtle small"><span class="spinner"></span> Loading…</p>
+                }
+                else if (_reports.Count == 0)
+                {
+                    <p class="subtle small">Nobody reported an issue about this session.</p>
+                }
+                else
+                {
+                    <ul>
+                        @foreach (var report in _reports)
+                        {
+                            <li>
+                                <a href="@ReportLink(report.ReportId)">
+                                    <span class="small muted" title="@ReportTime.Exact(report.CreatedAt)">@ReportTime.Ago(report.CreatedAt)</span>
+                                    <span class="truncate">@(string.IsNullOrWhiteSpace(report.Comment) ? "(no comment)" : report.Comment)</span>
+                                    <span class="chip plain">@report.Status</span>
+                                </a>
+                            </li>
+                        }
+                    </ul>
+                }
+            </section>
+        </div>
+
+        <div class="files">
+            @if (!s.Archived)
+            {
+                <div class="card subtle small">
+                    The run's records have not reached the hub@(s.Status == "running" ? ": the session is going on (or was last seen going on)." : ". The rig sends them once the run's process has ended; a rig that is offline sends them when it is back.")
+                </div>
+            }
+            else if (_files is null)
+            {
+                <div class="card loading-card subtle"><span class="spinner"></span> Loading the session's files…</div>
+            }
+            else
+            {
+                <FileExplorer Source="_source!" Files="_files" />
+            }
+        </div>
+    }
+</div>
+
+@if (_confirm && _session is not null)
+{
+    <ReportConfirm Title="Delete this session?" Danger="true" ConfirmText="Delete"
+                   Message="The session, its timeline and its archive are deleted from the hub. This cannot be undone."
+                   OnConfirm="Delete" OnCancel="() => _confirm = false" />
+}
+
+@code {
+    [Parameter, EditorRequired] public string RunId { get; set; } = "";
+    [Parameter] public EventCallback OnBack { get; set; }
+    [Parameter] public EventCallback<string> OnDeleted { get; set; }
+
+    private SessionDetail? _session;
+    private List<StoredReport>? _reports;
+    private List<ZipEntry>? _files;
+    private ReportSource? _source;
+    private string? _error;
+    private string? _shown;
+    private bool _confirm;
+    private bool _copied;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (RunId == _shown)
+        {
+            return;
+        }
+        _shown = RunId;
+        _session = null;
+        _reports = null;
+        _files = null;
+        _error = null;
+        try
+        {
+            _session = await Hub.SessionAsync(RunId);
+        }
+        catch (HttpRequestException exc)
+        {
+            _error = exc.StatusCode == System.Net.HttpStatusCode.NotFound
+                ? $"Session {RunId} is not in the hub (it may have been deleted)."
+                : exc.Message;
+            return;
+        }
+        try
+        {
+            _reports = (await Hub.ReportsAsync(new ReportQuery(RunId: RunId, Limit: 100))).Items;
+        }
+        catch (HttpRequestException)
+        {
+            _reports = [];
+        }
+        if (_session.Archived)
+        {
+            _source = new ReportSource(RunId, Inspected: false, Session: true);
+            try
+            {
+                _files = await Hub.SessionFilesAsync(RunId);
+            }
+            catch (HttpRequestException exc)
+            {
+                _error = exc.Message;
+                _files = [];
+            }
+        }
+    }
+
+    private string ReportLink(string reportId) =>
+        Navigation.GetUriWithQueryParameters(new Dictionary<string, object?> { ["tab"] = "reports", ["report"] = reportId, ["session"] = null });
+
+    private static string Or(string? value) => string.IsNullOrWhiteSpace(value) ? "—" : value;
+
+    private async Task CopyLink()
+    {
+        var module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/report.js");
+        var ok = await module.InvokeAsync<bool>("copyText", Navigation.Uri);
+        await module.DisposeAsync();
+        if (!ok)
+        {
+            _error = $"Could not copy the link: {Navigation.Uri}";
+            return;
+        }
+        _copied = true;
+        StateHasChanged();
+        await Task.Delay(2000);
+        _copied = false;
+    }
+
+    private async Task Delete()
+    {
+        try
+        {
+            await Hub.DeleteSessionAsync(RunId);
+            _confirm = false;
+            await OnDeleted.InvokeAsync(RunId);
+        }
+        catch (HttpRequestException exc)
+        {
+            _confirm = false;
+            _error = exc.Message;
+        }
+    }
+}

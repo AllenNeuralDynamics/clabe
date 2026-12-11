@@ -1,0 +1,438 @@
+@* The hub's History tab: every session the hub has seen (what its polls saw, and the archive each rig sends when a
+   run ends), as a table (search, filters, sort, pages, delete), and a session's view. A session has its own
+   address: ?tab=history&session=<run id>. *@
+@inject HubApi Hub
+@inject NavigationManager Navigation
+@implements IDisposable
+
+@if (_open is not null)
+{
+    <SessionView RunId="@_open" OnBack="CloseView" OnDeleted="Deleted" />
+}
+<div class="browser" hidden="@(_open is not null)">
+    <div class="toolbar">
+        <ReportSearchBox Value="@_query.Q" ValueChanged="Search" Placeholder="Search sessions (run, rig, subject, experimenter…)" Wide="true"
+                         Count="@(_page is null || string.IsNullOrEmpty(_query.Q) ? null : (int)_page.Total)" Unit="sessions" />
+        <select class="filter" aria-label="Rig" value="@(_query.Rig ?? "")" @onchange="e => Filter(rig: e.Value?.ToString())">
+            <option value="">All rigs</option>
+            @foreach (var rig in RigIds())
+            {
+                <option value="@rig">@rig</option>
+            }
+        </select>
+        <select class="filter" aria-label="Experiment" value="@(_query.Experiment ?? "")" @onchange="e => Filter(experiment: e.Value?.ToString())">
+            <option value="">All experiments</option>
+            @foreach (var experiment in _experiments.Order())
+            {
+                <option value="@experiment">@experiment</option>
+            }
+        </select>
+        <select class="filter" aria-label="Status" value="@(_query.Status ?? "")" @onchange="e => Filter(status: e.Value?.ToString())">
+            <option value="">Any status</option>
+            @foreach (var status in Statuses)
+            {
+                <option value="@status" title="@SessionText.StatusHint(status)">@status</option>
+            }
+        </select>
+        <span class="grow"></span>
+        @if (_usage is { } usage)
+        {
+            <span class="subtle small" title="@Limits(usage)">@usage.Sessions.ToString("N0") sessions · @ReportTime.Size(usage.Bytes)</span>
+        }
+        @if (_selected.Count > 0)
+        {
+            <span class="selection small muted">@_selected.Count selected</span>
+            <button type="button" class="danger sm" @onclick="() => _confirm = true"><HubIcon Name="trash" Size="14" /> Delete</button>
+        }
+        <button type="button" class="ghost icon sm" aria-label="Refresh" title="Refresh" @onclick="Load"><HubIcon Name="refresh" Size="15" /></button>
+    </div>
+
+    @if (_error is not null && !HubUnreachable)
+    {
+        <div class="alert error" role="alert"><span>@_error</span><span class="grow"></span><button type="button" class="ghost sm" @onclick="() => _error = null">Dismiss</button></div>
+    }
+
+    <div class="reports-card">
+        @if (_page is null && (_failed || HubUnreachable))
+        {
+            <div class="state subtle">The sessions could not be loaded. <button type="button" class="sm" @onclick="Load">Try again</button></div>
+        }
+        else if (_page is null)
+        {
+            <div class="state subtle"><span class="spinner"></span> Loading sessions…</div>
+        }
+        else if (_page.Items.Count == 0)
+        {
+            <div class="state empty">
+                <div class="empty-icon"><HubIcon Name="clock" Size="22" /></div>
+                @if (Filtered)
+                {
+                    <h3>No session matches</h3>
+                    <p class="muted">Try other words or filters.</p>
+                    <button type="button" class="sm" @onclick="ClearFilters">Clear filters</button>
+                }
+                else
+                {
+                    <h3>No sessions yet</h3>
+                    <p class="muted">Every session the rigs run is recorded here: what the hub saw as it went, and the run's records once it ends.</p>
+                }
+            </div>
+        }
+        else
+        {
+            <div class="scroll">
+                <table class="table history" aria-label="Sessions" aria-busy="@_loading">
+                    <thead>
+                        <tr>
+                            <th class="c-check">
+                                <input type="checkbox" aria-label="Select all on this page" checked="@AllSelected" @onchange="SelectAll" />
+                            </th>
+                            @foreach (var column in Columns)
+                            {
+                                var sorted = _query.Sort == column.Sort;
+                                <th class="@column.Css" aria-sort="@(sorted ? (_query.Descending ? "descending" : "ascending") : "none")">
+                                    @if (column.Sort.Length > 0)
+                                    {
+                                        <button type="button" class="sort @(sorted ? "on" : "")" @onclick="() => Sort(column.Sort)">
+                                            @column.Label
+                                            <span class="arrow"><HubIcon Name="@(sorted && !_query.Descending ? "up" : "down")" Size="12" /></span>
+                                        </button>
+                                    }
+                                    else
+                                    {
+                                        <span class="sort static">@column.Label</span>
+                                    }
+                                </th>
+                            }
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var session in _page.Items)
+                        {
+                            var id = session.RunId;
+                            var selected = _selected.Contains(id);
+                            var seen = session.LastSeenAt ?? session.FirstSeenAt;
+                            <tr class="@(selected ? "selected" : "")" @key="id" tabindex="0" @onclick="() => Open(id)"
+                                @onkeydown="e => OnRowKey(e, id)" aria-label="Open the session @id">
+                                <td class="c-check" @onclick:stopPropagation="true">
+                                    <input type="checkbox" aria-label="Select" checked="@selected" @onchange="e => Select(id, e.Value is true)" />
+                                </td>
+                                <td class="c-when" title="@(seen is { } s ? ReportTime.Exact(s) : "")">@(seen is { } t ? ReportTime.Ago(t) : "—")</td>
+                                <td class="c-rig"><span class="rig">@(session.RigId ?? session.Hostname ?? "—")</span></td>
+                                <td class="c-state"><span class="chip @SessionText.StatusClass(session.Status)" title="@(session.Reason ?? SessionText.StatusHint(session.Status))">@session.Status</span></td>
+                                <td class="c-exp truncate" title="@session.Experiment">@session.Experiment</td>
+                                <td class="c-subject truncate">@(session.Subject ?? "—")</td>
+                                <td class="c-person truncate" title="@SessionText.People(session)">@SessionText.People(session)</td>
+                                <td class="c-step truncate" title="@session.CurrentStep">@(session.CurrentStep ?? "—")</td>
+                                <td class="c-len tabular">@SessionText.Length(session)</td>
+                                <td class="c-closed">@(session.ClosedBy ?? "—")</td>
+                                <td class="c-reports">
+                                    @if (session.Reports > 0)
+                                    {
+                                        <span class="chip accent plain" title="Issue reports about this session"><HubIcon Name="message" Size="12" /> @session.Reports</span>
+                                    }
+                                </td>
+                                <td class="c-session truncate mono" title="@session.SessionId">@(session.SessionId ?? "—")</td>
+                                <td class="c-run mono">@id</td>
+                                <td class="c-size tabular">@(session.Archived ? ReportTime.Size(session.Size) : "—")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            <footer class="pager">
+                <span class="small muted">
+                    @(_query.Offset + 1)–@(_query.Offset + _page.Items.Count) of @_page.Total.ToString("N0")
+                    @if (_loading)
+                    {
+                        <span class="spinner small-spinner"></span>
+                    }
+                </span>
+                <span class="grow"></span>
+                <select class="page-size" aria-label="Sessions per page" value="@_query.Limit" @onchange="PageSize">
+                    <option value="25">25 per page</option>
+                    <option value="50">50 per page</option>
+                    <option value="100">100 per page</option>
+                </select>
+                <button type="button" class="sm" disabled="@(_query.Offset == 0)" @onclick="() => Page(-1)" aria-label="Previous page"><HubIcon Name="left" Size="14" /> Previous</button>
+                <button type="button" class="sm" disabled="@(_query.Offset + _page.Items.Count >= _page.Total)" @onclick="() => Page(1)" aria-label="Next page">Next <HubIcon Name="right" Size="14" /></button>
+            </footer>
+        }
+    </div>
+</div>
+
+@if (_confirm)
+{
+    <ReportConfirm Title="@($"Delete {_selected.Count} session{(_selected.Count == 1 ? "" : "s")}?")" Danger="true" ConfirmText="Delete"
+                   Message="The selected sessions, their timelines and their archives are deleted from the hub. This cannot be undone."
+                   OnConfirm="DeleteSelected" OnCancel="() => _confirm = false" />
+}
+
+@code {
+    /// <summary>The fleet's rigs, offered in the rig filter.</summary>
+    [Parameter] public List<RigStatus>? Rigs { get; set; }
+    /// <summary>Whether the hub stopped answering (the page shows one banner for it).</summary>
+    [Parameter] public bool HubUnreachable { get; set; }
+
+    private sealed record Column(string Label, string Sort, string Css);
+
+    private static readonly string[] Statuses = ["running", "completed", "aborted", "failed", "stopped", "crashed", "ended"];
+
+    private static readonly Column[] Columns =
+    [
+        new("Last seen", "last_seen_at", "c-when"),
+        new("Rig", "rig_id", "c-rig"),
+        new("Status", "status", "c-state"),
+        new("Experiment", "experiment", "c-exp"),
+        new("Subject", "subject", "c-subject"),
+        new("Experimenter", "", "c-person"),
+        new("Step", "", "c-step"),
+        new("Length", "", "c-len"),
+        new("Closed by", "", "c-closed"),
+        new("Reports", "", "c-reports"),
+        new("Session", "session_id", "c-session"),
+        new("Run", "", "c-run"),
+        new("Size", "size", "c-size"),
+    ];
+
+    private SessionQuery _query = new();
+    private SessionPage? _page;
+    private SessionUsage? _usage;
+    private readonly HashSet<string> _selected = [];
+    private readonly HashSet<string> _experiments = [];
+    private readonly HashSet<string> _rigsSeen = [];
+    private bool _loading;
+    private bool _failed;
+    private string? _error;
+    private bool _confirm;
+    private string? _open;
+    private Timer? _timer;
+    private int _version;
+
+    private bool Filtered => !string.IsNullOrEmpty(_query.Q) || _query.Rig is not null || _query.Experiment is not null || _query.Status is not null;
+    private bool AllSelected => _page is { Items.Count: > 0 } && _page.Items.All(s => _selected.Contains(s.RunId));
+
+    protected override async Task OnInitializedAsync()
+    {
+        var linked = System.Web.HttpUtility.ParseQueryString(new Uri(Navigation.Uri).Query)["session"];
+        if (!string.IsNullOrEmpty(linked))
+        {
+            _open = linked;
+        }
+        await Load();
+        // sessions change as the hub polls: refresh quietly while the table is on screen
+        _timer = new Timer(_ => InvokeAsync(async () =>
+        {
+            if (_open is null && !_confirm && !_loading)
+            {
+                await Reload(quiet: true);
+                StateHasChanged();
+            }
+        }), null, 10000, 10000);
+    }
+
+    private IEnumerable<string> RigIds() =>
+        (Rigs ?? []).Select(r => r.Id).Concat(_rigsSeen).Distinct().Order(StringComparer.OrdinalIgnoreCase);
+
+    private static string Limits(SessionUsage usage)
+    {
+        var days = usage.RetentionDays is { } d ? $"kept {d:g} days" : "kept with no age limit";
+        var size = usage.MaxBytes is { } b ? $"up to {ReportTime.Size(b)}" : "with no size limit";
+        return $"Sessions are {days}, {size}; a session with an issue report is kept as long as the report.";
+    }
+
+    private async Task Load() => await Reload(quiet: false);
+
+    private async Task Reload(bool quiet)
+    {
+        var version = ++_version;
+        _loading = true;
+        try
+        {
+            var page = await Hub.SessionsAsync(_query);
+            if (version != _version)
+            {
+                return;
+            }
+            if (page.Items.Count == 0 && _query.Offset > 0 && page.Total > 0)
+            {
+                _query = _query with { Offset = Math.Max(0, (int)((page.Total - 1) / _query.Limit) * _query.Limit) };
+                page = await Hub.SessionsAsync(_query);
+            }
+            _page = page;
+            foreach (var session in page.Items)
+            {
+                if (!string.IsNullOrEmpty(session.Experiment))
+                {
+                    _experiments.Add(session.Experiment);
+                }
+                if (!string.IsNullOrEmpty(session.RigId))
+                {
+                    _rigsSeen.Add(session.RigId);
+                }
+            }
+            _selected.IntersectWith(page.Items.Select(s => s.RunId));
+            _failed = false;
+            if (!quiet)
+            {
+                _error = null;
+            }
+            try
+            {
+                _usage = await Hub.SessionUsageAsync();
+            }
+            catch (HttpRequestException)
+            {
+                // the table works without it
+            }
+        }
+        catch (HttpRequestException exc)
+        {
+            _failed = _page is null;
+            if (!quiet)
+            {
+                _error = exc.StatusCode is null ? "The hub is not answering (stopped?)." : exc.Message;
+            }
+        }
+        finally
+        {
+            if (version == _version)
+            {
+                _loading = false;
+            }
+        }
+    }
+
+    private async Task Search(string q)
+    {
+        _query = _query with { Q = q, Offset = 0 };
+        await Load();
+    }
+
+    private async Task Filter(string? rig = null, string? experiment = null, string? status = null)
+    {
+        static string? Value(string? value, string? current) => value is null ? current : value.Length == 0 ? null : value;
+        _query = _query with
+        {
+            Rig = Value(rig, _query.Rig),
+            Experiment = Value(experiment, _query.Experiment),
+            Status = Value(status, _query.Status),
+            Offset = 0,
+        };
+        await Load();
+    }
+
+    private async Task ClearFilters()
+    {
+        _query = new SessionQuery { Sort = _query.Sort, Descending = _query.Descending, Limit = _query.Limit };
+        await Load();
+    }
+
+    private async Task Sort(string column)
+    {
+        _query = _query.Sort == column
+            ? _query with { Descending = !_query.Descending, Offset = 0 }
+            : _query with { Sort = column, Descending = column is "last_seen_at" or "started_at" or "finished_at" or "size", Offset = 0 };
+        await Load();
+    }
+
+    private async Task Page(int step)
+    {
+        _query = _query with { Offset = Math.Max(0, _query.Offset + step * _query.Limit) };
+        _selected.Clear();
+        await Load();
+    }
+
+    private async Task PageSize(ChangeEventArgs e)
+    {
+        _query = _query with { Limit = int.TryParse(e.Value?.ToString(), out var limit) ? limit : 50, Offset = 0 };
+        await Load();
+    }
+
+    private void Select(string id, bool on)
+    {
+        if (on)
+        {
+            _selected.Add(id);
+        }
+        else
+        {
+            _selected.Remove(id);
+        }
+    }
+
+    private void SelectAll(ChangeEventArgs e)
+    {
+        if (e.Value is true)
+        {
+            _selected.UnionWith(_page!.Items.Select(s => s.RunId));
+        }
+        else
+        {
+            _selected.Clear();
+        }
+    }
+
+    private void Open(string runId)
+    {
+        _open = runId;
+        SetAddress(runId);
+    }
+
+    private void OnRowKey(KeyboardEventArgs e, string runId)
+    {
+        if (e.Key == "Enter")
+        {
+            Open(runId);
+        }
+    }
+
+    /// <summary>Keeps the open session in the address (?tab=history&amp;session=id), so the address can be shared.</summary>
+    private void SetAddress(string? runId)
+    {
+        var uri = new Uri(Navigation.Uri);
+        var query = System.Web.HttpUtility.ParseQueryString(uri.Query);
+        query["tab"] = "history";
+        if (runId is null)
+        {
+            query.Remove("session");
+        }
+        else
+        {
+            query["session"] = runId;
+        }
+        Navigation.NavigateTo(uri.GetLeftPart(UriPartial.Path) + "?" + query, replace: true);
+    }
+
+    private async Task CloseView()
+    {
+        _open = null;
+        SetAddress(null);
+        await Reload(quiet: true);
+    }
+
+    private async Task Deleted(string runId)
+    {
+        _open = null;
+        SetAddress(null);
+        _selected.Remove(runId);
+        await Load();
+    }
+
+    private async Task DeleteSelected()
+    {
+        try
+        {
+            await Hub.DeleteSessionsAsync(_selected);
+            _selected.Clear();
+        }
+        catch (HttpRequestException exc)
+        {
+            _error = exc.Message;
+        }
+        _confirm = false;
+        await Load();
+    }
+
+    public void Dispose() => _timer?.Dispose();
+}

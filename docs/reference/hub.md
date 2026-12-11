@@ -16,9 +16,12 @@ TOKEN=...                                                # the hub's own token
 | `TOKEN` | none | The hub's page and API require it. Set it: the hub can drive every rig it follows |
 | `PORT` | `8080` | The hub's port |
 | `POLL_INTERVAL` | `2` | Seconds between polls of each rig |
-| `DATA_DIR` | `./hub-data` (`/data` in Docker) | Where enrolled rigs, exclusions and collected issue reports are kept |
+| `DATA_DIR` | `./hub-data` (`/data` in Docker) | Where enrolled rigs, exclusions, collected issue reports and sessions are kept |
 | `REPORT_INTERVAL` | `5` | Seconds between collections of a rig's reports |
 | `REPORT_RETENTION_DAYS` | none | Optional: delete reports collected longer ago; kept forever if unset |
+| `SESSION_RETENTION_DAYS` | `30` | Delete sessions last seen longer ago (see [Session history](#session-history)); unset: kept |
+| `SESSION_MAX_GB` | `20` | Delete the oldest sessions once their archives take more; unset: no limit |
+| `HUB_DATA` | `hub-data` | Docker only: the volume (or a folder of the host) mounted at `/data` |
 | `LOG_LEVEL` | `INFO` | What the hub logs to stdout: rigs enrolling, reachable or lost, runs starting and finishing, prompts waiting, reports collected |
 | `ACCESS_LOG` | `false` | Also log every HTTP request |
 | `COMPUTERS_URL` | `http://mpe-computers.corp.alleninstitute.org/v2.0` | The computer directory that names rigs (see [Rig names](#rig-names)); empty: none |
@@ -90,11 +93,51 @@ it again. A failed collection is retried at the next poll.
 | `<DATA_DIR>/hub.db` | SQLite: one row per report (its `report.json`, rig id, received time, status, size) |
 | `<DATA_DIR>/reports/<id>.zip` | The report's zip, as collected |
 
-- In Docker, `DATA_DIR` is `/data`, the volume `hub_hub-data`. It survives `docker compose down`, `up` and rebuilds.
+- In Docker, `DATA_DIR` is `/data`, the volume `hub_hub-data` (or the folder `HUB_DATA`). It survives
+  `docker compose down`, `up` and rebuilds.
 - `docker compose down -v` deletes the volume: every report, enrolled rig and exclusion in it.
 - Delete reports from the page or the API. `REPORT_RETENTION_DAYS` deletes old reports at start and then every hour.
 - Each report has its own address (`/?tab=reports&report=<id>`): **Copy link** on the report copies it to share.
   Whoever opens it signs in if the hub has a token, then sees the report.
+
+## Session history
+
+The hub keeps a record of every session its rigs run, whether it went well or not, so a past session can be looked
+into: what ran, how far it got, how it ended, and who closed it. Open **History** on the hub's page.
+
+Each session is put together from two sources, joined by the run's id:
+
+- **What the hub saw.** At every poll, the hub notes the state of each rig's run. A new entry goes in the session's
+  timeline when it changes: running, waiting (on a prompt, with its question), closing (its closing screen, with its
+  deadline), closed (and by whom: `local`, `window`, `timeout`, `daemon`, a browser), ended (its process is gone), and
+  the rig going offline or coming back. This is how a session that never ended properly (a rig that died, a run left
+  at its closing screen) still shows where it stopped.
+- **The rig's archive.** When a run's process is gone, however it ended, the rig's daemon zips its records
+  (`run.json`, `events.jsonl`, `outputs.jsonl`, `launcher.log`, `repository-state.json`, `session.json`, the end of
+  the daemon's log, `rig.json` and `archive.json`; not its artifacts). The hub collects it like a report: it
+  downloads it, stores it, then deletes it on the rig. The archive says how the session ended: `completed`,
+  `aborted`, `failed`, or, when the run recorded no outcome, `stopped` (by the daemon) or `crashed`. Until it arrives,
+  a session whose process is gone shows `ended`.
+
+Runs launched by the daemon and runs started from a terminal that announce themselves to it are archived. A rig keeps
+its archives under `%LOCALAPPDATA%\clabe\sessions` (`DAEMON_CLABE_SESSIONS_DIRECTORY`) until the hub collects them;
+beyond `DAEMON_CLABE_SESSIONS_MAX_BYTES` (2 GB) the oldest are deleted there.
+
+| Kept in | What |
+|---|---|
+| `<DATA_DIR>/hub.db` | SQLite: one row per session (rig, experiment, subject, status, times, size) and its timeline |
+| `<DATA_DIR>/sessions/<run_id>.zip` | The session's archive, as collected |
+| `<DATA_DIR>/sessions/<run_id>.json` | The session's row and timeline, rewritten as they change |
+
+- Sessions last seen more than `SESSION_RETENTION_DAYS` (30) days ago are deleted, then the oldest while their
+  archives take more than `SESSION_MAX_GB` (20 GB), at start and every hour. A session with an issue report stored
+  is kept as long as the report. A running session is never deleted for its size.
+- **Reingesting.** `hub.db` is an index of the files in `sessions/`: when the hub starts, it ingests again the
+  sessions whose files it does not know, from their `.json` (row and timeline), else their archive. To rebuild the
+  history, or move it to another hub, copy `sessions/` into its `DATA_DIR` and restart it.
+- The data survives `docker compose down`, `up` and rebuilds (the volume `hub_hub-data`). Set `HUB_DATA` to a folder of
+  the host to keep it outside Docker's volumes, where `docker compose down -v` does not delete it.
+- A report about a session links to it, and the session lists its reports (`run_id`).
 
 ## API
 
@@ -116,7 +159,7 @@ Interactive docs at `/docs`.
 | `GET /api/hub/exclusions` | The exclusions: `[{pattern, comment, added_at}]` |
 | `POST /api/hub/exclusions` | `{"pattern", "comment"}`: exclude → `{exclusion, removed}` (the rigs removed) |
 | `DELETE /api/hub/exclusions?pattern=...` | Remove an exclusion |
-| `GET /api/hub/reports` | Reports: `rig`, `experiment`, `status`, `q` (text anywhere), `sort`, `order`, `limit`, `offset` → `{total, items}` |
+| `GET /api/hub/reports` | Reports: `rig`, `experiment`, `status`, `run_id`, `q` (text anywhere), `sort`, `order`, `limit`, `offset` → `{total, items}` |
 | `GET /api/hub/reports/{id}` | One report |
 | `PATCH /api/hub/reports/{id}` | `{"status": "new" \| "looking" \| "closed"}` |
 | `DELETE /api/hub/reports/{id}` | Delete one |
@@ -124,6 +167,14 @@ Interactive docs at `/docs`.
 | `GET /api/hub/reports/{id}/zip` | Its zip |
 | `GET /api/hub/reports/{id}/files` | Its files: `[{path, size}]` |
 | `GET /api/hub/reports/{id}/files/{path}` | A file's text (up to 20 MB) |
+| `GET /api/hub/sessions` | Sessions: `rig`, `experiment`, `subject`, `status`, `since`, `until` (last seen), `q`, `sort`, `order`, `limit`, `offset` → `{total, items}` |
+| `GET /api/hub/sessions/usage` | How many sessions are kept, their size, and the limits |
+| `GET /api/hub/sessions/{run_id}` | One session, with its `timeline` |
+| `DELETE /api/hub/sessions/{run_id}` | Delete one |
+| `POST /api/hub/sessions/delete` | `{"ids": [...]}`: delete several → `{deleted}` |
+| `GET /api/hub/sessions/{run_id}/zip` | Its archive |
+| `GET /api/hub/sessions/{run_id}/files` | Its archive's files: `[{path, size}]` |
+| `GET /api/hub/sessions/{run_id}/files/{path}` | A file's text (up to 20 MB) |
 | `POST /api/hub/inspect` | Open an export without storing it (zip as body or form `file`) → `{inspect_id, files, report}` |
 | `GET /api/hub/inspect/{inspect_id}/files/{path}` | A file of it (kept 1 h after last use) |
 | `POST /api/login`, `POST /api/logout` | Sign a browser in (`{"token"}`: sets a cookie) or out |

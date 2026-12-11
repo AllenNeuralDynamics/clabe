@@ -24,6 +24,7 @@ from ._registry import Exclusion, RigConfig
 from ._report_api import report_routes
 from ._reports import InspectCache
 from ._revive import ReviveError, revive
+from ._session_api import session_routes
 
 logger = logging.getLogger(__name__)
 
@@ -273,6 +274,7 @@ def create_hub_app(
         return await asyncio.to_thread(fleet.statuses)
 
     report_routes(api, fleet, inspections)
+    session_routes(api, fleet)
     _rig_routes(api, fleet)
     _computer_routes(api, fleet)
     _revive_routes(api, fleet)

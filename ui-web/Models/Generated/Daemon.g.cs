@@ -7,6 +7,21 @@ using System.Text.Json.Serialization;
 
 namespace Clabe.Web.Api.Daemon;
 
+/// <summary>How a session ended on this machine. Stored as ``archive.json`` in its zip.</summary>
+public sealed record ArchiveInfo(
+    [property: JsonPropertyName("run_id")] string RunId,
+    [property: JsonPropertyName("archived_at")] DateTimeOffset ArchivedAt,
+    [property: JsonPropertyName("hostname")] string Hostname,
+    [property: JsonPropertyName("clabe_version")] string ClabeVersion,
+    [property: JsonPropertyName("status")] string Status,
+    [property: JsonPropertyName("repository")] string? Repository = null,
+    [property: JsonPropertyName("experiment")] string? Experiment = null,
+    [property: JsonPropertyName("origin")] string Origin = "daemon",
+    [property: JsonPropertyName("started_at")] DateTimeOffset? StartedAt = null,
+    [property: JsonPropertyName("ended_at")] DateTimeOffset? EndedAt = null,
+    [property: JsonPropertyName("reason")] string? Reason = null,
+    [property: JsonPropertyName("exit_code")] long? ExitCode = null);
+
 /// <summary>A run started on this machine outside the daemon (e.g. from a terminal), announcing itself.</summary>
 public sealed record AttachBody(
     [property: JsonPropertyName("port")] long Port,
@@ -14,7 +29,8 @@ public sealed record AttachBody(
     [property: JsonPropertyName("repository")] string Repository,
     [property: JsonPropertyName("token")] string? Token = null,
     [property: JsonPropertyName("file")] string File = "main.py",
-    [property: JsonPropertyName("experiment")] string? Experiment = null);
+    [property: JsonPropertyName("experiment")] string? Experiment = null,
+    [property: JsonPropertyName("record_dir")] string? RecordDir = null);
 
 /// <summary>A workflow offered by an experiment file, as listed by `list_experiments`.</summary>
 public sealed record ExperimentInfo(
@@ -47,7 +63,8 @@ public sealed record HostInfo(
     [property: JsonPropertyName("ip")] string? Ip = null,
     [property: JsonPropertyName("terminals")] bool Terminals = false,
     [property: JsonPropertyName("leased_by")] string? LeasedBy = null,
-    [property: JsonPropertyName("reports_waiting")] long ReportsWaiting = 0);
+    [property: JsonPropertyName("reports_waiting")] long ReportsWaiting = 0,
+    [property: JsonPropertyName("sessions_waiting")] long SessionsWaiting = 0);
 
 /// <summary>The worker's jobs.</summary>
 public sealed record JobList(

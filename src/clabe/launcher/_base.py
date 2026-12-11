@@ -391,6 +391,7 @@ class Launcher:
             token=token,
             repository=Path(self.repository.working_dir).name,
             experiment=run.workflow.name,
+            record_dir=run.record_dir,
         )
         try:
             yield
@@ -398,6 +399,7 @@ class Launcher:
             self._served_run = None
             if run.wait(0):
                 run.close(client="launcher")  # ends the event streams of browsers still open; no-op if closed
+            server.write_session()  # before withdrawing: the daemon archives the session once the run is gone
             if withdraw is not None:
                 withdraw()
             server.stop()

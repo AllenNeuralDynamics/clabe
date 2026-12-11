@@ -23,6 +23,7 @@ from ._registry import RIG_ID_PATTERN, Exclusion, Registry, RigConfig
 
 if TYPE_CHECKING:
     from ._reports import ReportStore
+    from ._sessions import SessionStore, Snapshot
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +62,12 @@ class HubSettings(EnvSettings):
         "none, rigs are known by their hostnames",
     )
     computers_interval: float = Field(default=86400.0, description="Seconds between fetches of the computer directory")
+    session_retention_days: float | None = Field(
+        default=30, description="Sessions last seen more than this many days ago are deleted; kept forever if unset"
+    )
+    session_max_gb: float | None = Field(
+        default=20, description="The oldest sessions are deleted once their archives take more (GB); no limit if unset"
+    )
 
 
 class EnrollBody(BaseModel):
@@ -126,6 +133,8 @@ class RigStatus(BaseModel):
     )
     seen_at: datetime.datetime | None = None
     reports_waiting: int = Field(default=0, description="Issue reports on the rig, not collected yet")
+    sessions_waiting: int = Field(default=0, description="Archives of ended sessions on the rig, not collected yet")
+    run_id: str | None = Field(default=None, description="The id of the run going on, when it is served")
     reports_stored: int = Field(default=0, description="Issue reports from this rig stored in the hub")
     has_token: bool = Field(default=False, description="Whether this rig's token is entered in the hub")
     needs_token: bool = Field(default=False, description="Whether the rig answers but refuses the hub's token")
@@ -181,6 +190,7 @@ class Fleet:
         reports: "ReportStore | None" = None,
         registry: Registry | None = None,
         directory: Directory | None = None,
+        sessions: "SessionStore | None" = None,
     ) -> None:
         self.settings = settings
         self.registry = registry if registry is not None else Registry()
@@ -192,6 +202,9 @@ class Fleet:
             directory if directory is not None else Directory(settings.computers_url, settings.computers_interval)
         )
         self.reports = reports
+        self.sessions = sessions
+        self._sessions_purged_at: float | None = None
+        self._sessions_collected_at: dict[str, float] = {}
         self._client = client or httpx.AsyncClient(timeout=5.0)
         self._task: asyncio.Task | None = None
         self._collected_at: dict[str, float] = {}
@@ -339,7 +352,9 @@ class Fleet:
         await asyncio.gather(*(self._poll(rig, collect) for rig in followed))
 
     async def _purge(self) -> None:
-        """Deletes the reports older than ``report_retention_days``, at most once an hour."""
+        """Deletes the reports older than ``report_retention_days``, and the sessions beyond their retention (their
+        age and their total size), at most once an hour each. A session with a report stored is kept."""
+        await self._purge_sessions()
         days = self.settings.report_retention_days
         now = time.monotonic()
         if self.reports is None or days is None or (self._purged_at is not None and now - self._purged_at < 3600):
@@ -349,6 +364,22 @@ class Fleet:
             await asyncio.to_thread(self.reports.purge, days)
         except Exception:
             logger.exception("Could not delete old reports")
+
+    async def _purge_sessions(self) -> None:
+        """Deletes the sessions beyond ``session_retention_days`` and ``session_max_gb``, at most once an hour."""
+        days, gb = self.settings.session_retention_days, self.settings.session_max_gb
+        now = time.monotonic()
+        if self.sessions is None or (days is None and gb is None):
+            return
+        if self._sessions_purged_at is not None and now - self._sessions_purged_at < 3600:
+            return
+        self._sessions_purged_at = now
+        keep = await asyncio.to_thread(self.reports.run_ids) if self.reports is not None else set()
+        max_bytes = int(gb * 1024**3) if gb is not None else None
+        try:
+            await asyncio.to_thread(self.sessions.purge, days, max_bytes, keep)
+        except Exception:
+            logger.exception("Could not delete old sessions")
 
     async def run(self) -> None:
         """Polls forever; fetches the computer directory when due, without holding up the polls."""
@@ -384,8 +415,10 @@ class Fleet:
         return response
 
     async def _poll(self, rig: RigConfig, collect: bool = False) -> None:
-        """Refreshes one rig's status (an unreachable rig is marked offline), then collects its reports if due."""
+        """Refreshes one rig's status (an unreachable rig is marked offline), records its run's session, then
+        collects its reports and session archives if due."""
         status = RigStatus(id=rig.id, url=rig.url, seen_at=datetime.datetime.now(datetime.UTC))
+        snapshot: Snapshot | None = None
         try:
             info = (await self._get(rig, "/api/daemon/info")).json()
             status.reachable = True
@@ -393,12 +426,14 @@ class Fleet:
             status.ip = info.get("ip")  # older daemons do not send it
             status.status, status.leased_by = info["status"], info.get("leased_by")
             status.reports_waiting = int(info.get("reports_waiting") or 0)
+            status.sessions_waiting = int(info.get("sessions_waiting") or 0)
             run = info.get("run") or {}
             if status.status == "busy":
                 status.experiment, status.repository = run.get("experiment") or run.get("file"), run.get("repository")
                 if run.get("status") == "running":
-                    await self._poll_run(rig, status)
+                    state = await self._poll_run(rig, status)
                     status.session = await self._session(rig)
+                    snapshot = _snapshot(state, status)
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code == 401:
                 status.needs_token = True
@@ -409,13 +444,87 @@ class Fleet:
             status.error = str(exc) or type(exc).__name__
         if self.rigs.get(rig.id) is not rig:
             return  # removed, excluded or moved while it was polled: what was seen is not this rig's any more
-        log_change(self.status.get(rig.id), status)
+        previous = self.status.get(rig.id)
+        log_change(previous, status)
+        status.run_id = snapshot.run_id if snapshot is not None else None
+        if status.run_id is None and status.reachable and status.status == "busy" and previous is not None:
+            status.run_id = previous.run_id  # served again in a moment (starting, or a poll that failed)
         self.status[rig.id] = status
+        await self._record(rig, previous, status, snapshot)
         now = time.monotonic()
         due = collect or now - self._collected_at.get(rig.id, -math.inf) >= self.settings.report_interval
         if self.reports is not None and status.reachable and status.reports_waiting and due:
             self._collected_at[rig.id] = now
             await self.collect(rig)
+        due = collect or now - self._sessions_collected_at.get(rig.id, -math.inf) >= self.settings.report_interval
+        if self.sessions is not None and status.reachable and status.sessions_waiting and due:
+            self._sessions_collected_at[rig.id] = now
+            await self.collect_sessions(rig)
+
+    async def _record(
+        self, rig: RigConfig, previous: RigStatus | None, status: RigStatus, snapshot: "Snapshot | None"
+    ) -> None:
+        """Records in the sessions what this poll saw: the run's state; a run gone (its process ended, or another
+        run started); a rig that went offline during a run, or came back."""
+        if self.sessions is None:
+            return
+        before = previous.run_id if previous is not None else None
+        try:
+            if snapshot is not None:
+                await asyncio.to_thread(self.sessions.observe, rig.id, snapshot)
+            if before is None:
+                return
+            if not status.reachable and (previous is None or previous.reachable):
+                await asyncio.to_thread(self.sessions.mark, before, "offline", status.error)
+            elif status.reachable and previous is not None and not previous.reachable and status.run_id == before:
+                await asyncio.to_thread(self.sessions.mark, before, "online")
+            elif status.reachable and status.run_id != before:
+                await asyncio.to_thread(self.sessions.mark, before, "ended", "its process is gone")
+        except sqlite3.Error:
+            logger.exception("Could not record the session of %s", rig.id)
+        if not status.reachable:
+            status.run_id = before  # still that run's, until the rig says otherwise
+
+    async def collect_sessions(self, rig: RigConfig) -> int:
+        """Collects a rig's session archives: downloads each one not stored yet, stores it, then deletes it on the
+        rig (one already stored is just deleted there). Failures are logged and retried next time.
+
+        Returns:
+            How many archives were stored.
+        """
+        if self.sessions is None:
+            return 0
+        from ..daemon._sessions import RUN_ID_PATTERN, read_archive_info
+
+        try:
+            listed = (await self._get(rig, "/api/daemon/sessions")).json()
+        except (httpx.HTTPError, ValueError) as exc:
+            logger.warning("Could not list the session archives of %s: %s", rig.id, exc)
+            return 0
+        stored = 0
+        for item in listed:
+            run_id = str(item.get("run_id", "")) if isinstance(item, dict) else ""
+            if not re.fullmatch(RUN_ID_PATTERN, run_id) or f"session:{run_id}" in self._refused:
+                continue
+            try:
+                added = None
+                if not await asyncio.to_thread(self.sessions.has_archive, run_id):
+                    response = await self._get(rig, f"/api/daemon/sessions/{run_id}", timeout=120.0)
+                    try:
+                        if read_archive_info(response.content).run_id != run_id:
+                            raise ValueError("its archive.json is of another run")
+                    except ValueError as exc:
+                        self._refused.add(f"session:{run_id}")
+                        logger.warning("Archive %s of %s is not valid (%s); left on the rig.", run_id, rig.id, exc)
+                        continue
+                    added = await asyncio.to_thread(self.sessions.add_archive, rig.id, response.content)
+                    if added is not None:
+                        logger.info("Collected session %s from %s (%s)", run_id, rig.id, added.status)
+                await self._request(rig, "DELETE", f"/api/daemon/sessions/{run_id}")
+                stored += added is not None
+            except (httpx.HTTPError, OSError, sqlite3.Error, ValueError) as exc:  # retried next time
+                logger.warning("Could not collect session %s of %s: %s", run_id, rig.id, exc)
+        return stored
 
     async def collect(self, rig: RigConfig) -> int:
         """Collects a rig's issue reports: downloads each one not stored yet, stores it, then deletes it on the rig
@@ -470,8 +579,8 @@ class Fleet:
             logger.debug("No session from %s: %s", rig.id, exc)
             return None
 
-    async def _poll_run(self, rig: RigConfig, status: RigStatus) -> None:
-        """Adds the run's step, header and open prompt."""
+    async def _poll_run(self, rig: RigConfig, status: RigStatus) -> dict:
+        """Adds the run's step, header and open prompt; returns the run's state (its ``/run/api/state``)."""
         state = (await self._get(rig, "/run/api/state")).json()
         status.run_status = state["status"]
         status.experiment = state.get("workflow") or status.experiment
@@ -488,3 +597,38 @@ class Fleet:
                 step=prompt.get("step"),
                 since=prompt["ts"],
             )
+        return state
+
+
+def _snapshot(state: dict, status: RigStatus) -> "Snapshot | None":
+    """What a poll saw of a rig's run, for its session's timeline: running, waiting (on a prompt), closing (its
+    closing screen) or closed, or how it finished."""
+    from ._sessions import Snapshot
+
+    run_id = state.get("run_id")
+    if not isinstance(run_id, str):
+        return None
+    closing = state.get("closing") or {}
+    detail = None
+    closed_by = closing.get("closed_by") if closing.get("closed") else None
+    if closed_by:
+        label = "closed"
+        detail = f"by {closed_by}"
+    elif closing:
+        label = "closing"
+        deadline = closing.get("deadline")
+        detail = f"{state['status']}; closes at {deadline}" if deadline else f"{state['status']}; waits to be closed"
+    elif status.waiting is not None:
+        label, detail = "waiting", status.waiting.label
+    else:
+        label = str(state.get("status") or "running")
+    return Snapshot(
+        run_id=run_id,
+        state=label,
+        step=status.current_step,
+        detail=detail,
+        closed_by=closed_by,
+        session=status.session,
+        repository=status.repository,
+        experiment=status.experiment,
+    )
