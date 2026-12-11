@@ -187,8 +187,15 @@
                             <HubComputers />
                             <dt>API</dt>
                             <dd><a href="docs" target="_blank" rel="noopener">docs</a> (OpenAPI)</dd>
+                            <dt>MCP</dt>
+                            <dd>
+                                <span class="mono">@McpUrl</span> (streamable HTTP, the hub's token as a bearer)
+                                <pre class="mono">claude mcp add --transport http clabe @McpUrl --header "Authorization: Bearer &lt;token&gt;"</pre>
+                                <pre class="mono">{"mcpServers": {"clabe": {"url": "@McpUrl", "headers": {"Authorization": "Bearer &lt;token&gt;"}}}}</pre>
+                                Other agents take the second form in their MCP configuration.
+                            </dd>
                             <dt>Guide</dt>
-                            <dd><a href="https://allenneuraldynamics.github.io/clabe/articles/hub/" target="_blank" rel="noopener">The hub</a></dd>
+                            <dd><a href="https://allenneuraldynamics.github.io/clabe/reference/hub/" target="_blank" rel="noopener">The hub</a></dd>
                         </dl>
                     </About>
                 </SettingsPanel>
@@ -209,6 +216,7 @@
 }
 
 @code {
+    private string McpUrl => new Uri(new Uri(Navigation.BaseUri), "mcp").ToString();
     private List<RigStatus>? _rigs;
     private string? _version; // the hub's clabe, next to its name
     private string? _error;

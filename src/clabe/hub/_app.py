@@ -11,6 +11,7 @@ from urllib.parse import urlparse
 
 import httpx
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
+from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, SecretStr
@@ -249,7 +250,14 @@ def create_hub_app(
         description="Follow a fleet of rigs: what each runs, which ones wait for an answer, and each rig's own API "
         "under /rigs/<id>/. Rigs enroll themselves (POST /api/hub/enroll).",
         lifespan=lifespan,
+        docs_url=None,
     )
+
+    @app.get("/docs", include_in_schema=False)
+    def docs() -> HTMLResponse:
+        """The API docs; ``openapi.json`` is relative so they load behind a proxy that serves the hub under a prefix."""
+        return get_swagger_ui_html(openapi_url="openapi.json", title=f"{app.title} - docs")
+
     app.add_middleware(TokenCookies, token=token)
     app.add_middleware(RequireToken, token=token, prefix="/mcp")
     check = token_check(token)
