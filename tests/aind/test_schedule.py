@@ -10,7 +10,7 @@ import requests
 from aind_behavior_curriculum import Stage, Task, TaskParameters, TrainerState
 
 from clabe import ui
-from clabe.aind.curriculum import CurriculumApiSettings
+from clabe.aind.powerlims import PowerLimsApiSettings
 from clabe.aind.schedule import (
     InvalidSettingsError,
     PlannedEvent,
@@ -125,7 +125,7 @@ class TestClient:
             {"items": [event("late", start="14:00", end="15:00")], "next_page_token": "abc"},
             {"items": [event("early")]},
         )
-        client = ScheduleClient(CurriculumApiSettings(base_url="http://api.test/v1"), http=http)
+        client = ScheduleClient(PowerLimsApiSettings(base_url="http://api.test/v1"), http=http)
 
         found = client.events(mouse_id=MOUSE, expand_settings=True)
 

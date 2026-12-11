@@ -4,7 +4,7 @@ The LIMS schedule (``GET /planned_events`` of https://github.com/AllenInstitute/
 [`find_event`][clabe.aind.schedule.find_event] chooses the event a session is running,
 [`ScheduleStore`][clabe.aind.schedule.ScheduleStore] serves its trainer state, and
 [`compare`][clabe.aind.schedule.compare] / [`confirm`][clabe.aind.schedule.confirm] show the session next to it.
-The schedule is served by the curriculum API's server and shares its ``curriculum_api`` settings.
+It reads the ``powerlims_api`` settings, like every client of this API.
 """
 
 import dataclasses
@@ -20,7 +20,8 @@ from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from .. import ui
 from ..stores._base import Candidate, Kind, KindLike, Scope, StoreBase, as_kind
-from .curriculum import CurriculumApiClient, CurriculumApiSettings, CurriculumStore
+from .curriculum import CurriculumApiClient, CurriculumStore
+from .powerlims import PowerLimsApiSettings
 from .validators import get_active_directory_user, get_aind_rig_name
 
 logger = logging.getLogger(__name__)
@@ -120,13 +121,13 @@ def _parse_event(item: dict[str, Any]) -> PlannedEvent:
 class ScheduleClient:
     """A read-only client for ``GET /planned_events``."""
 
-    def __init__(self, settings: CurriculumApiSettings | None = None, *, http: requests.Session | None = None) -> None:
+    def __init__(self, settings: PowerLimsApiSettings | None = None, *, http: requests.Session | None = None) -> None:
         """
         Args:
             settings: Which server to use. Read from clabe.yml when omitted.
             http: The HTTP session to use.
         """
-        self.settings = settings or CurriculumApiSettings()
+        self.settings = settings or PowerLimsApiSettings()
         self._http = http or requests.Session()
 
     @property
@@ -250,7 +251,7 @@ class ScheduleStore(StoreBase):
         self,
         *,
         instrument: str | None = None,
-        settings: CurriculumApiSettings | None = None,
+        settings: PowerLimsApiSettings | None = None,
         client: ScheduleClient | None = None,
         fallback: StoreBase | None = None,
         clock: Callable[[], datetime.datetime] = _now,

@@ -173,7 +173,7 @@ powerlims_api:
 
 ## ScheduleStore
 
-Trainer state from the LIMS schedule (`/planned_events`, on the curriculum API's server): the trainer state of the
+Trainer state from the LIMS schedule (`/planned_events` of the PowerLIMS API, configured by `powerlims_api`): the trainer state of the
 event the session is running. Any other kind raises `LookupError`.
 
 ```python
