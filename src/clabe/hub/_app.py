@@ -45,6 +45,15 @@ class HubInfo(BaseModel):
     clabe_version: str = Field(description="The clabe the hub runs")
 
 
+def _docs_route(app: FastAPI) -> None:
+    """``GET /docs``: the API docs; ``openapi.json`` is relative so they load behind a proxy that serves the hub under
+    a prefix."""
+
+    @app.get("/docs", include_in_schema=False)
+    def docs() -> HTMLResponse:
+        return get_swagger_ui_html(openapi_url="openapi.json", title=f"{app.title} - docs")
+
+
 def _info_routes(api: APIRouter) -> None:
     """``GET /info``: the hub itself."""
 
@@ -253,11 +262,7 @@ def create_hub_app(
         docs_url=None,
     )
 
-    @app.get("/docs", include_in_schema=False)
-    def docs() -> HTMLResponse:
-        """The API docs; ``openapi.json`` is relative so they load behind a proxy that serves the hub under a prefix."""
-        return get_swagger_ui_html(openapi_url="openapi.json", title=f"{app.title} - docs")
-
+    _docs_route(app)
     app.add_middleware(TokenCookies, token=token)
     app.add_middleware(RequireToken, token=token, prefix="/mcp")
     check = token_check(token)
