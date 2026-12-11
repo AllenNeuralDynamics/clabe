@@ -187,8 +187,17 @@
                             <HubComputers />
                             <dt>API</dt>
                             <dd><a href="docs" target="_blank" rel="noopener">docs</a> (OpenAPI)</dd>
+                            <dt>MCP</dt>
+                            <dd>
+                                <span class="mono">@McpUrl</span> (streamable HTTP, the hub's token as a bearer)
+                                <pre class="mono">@McpCommand</pre>
+                                <button type="button" class="sm" @onclick="() => CopyMcp(McpCommand, 0)">@(_mcpCopied == 0 ? "Copied" : "Copy command")</button>
+                                <pre class="mono">@McpJson</pre>
+                                <button type="button" class="sm" @onclick="() => CopyMcp(McpJson, 1)">@(_mcpCopied == 1 ? "Copied" : "Copy JSON")</button>
+                                Other agents take the second form in their MCP configuration.
+                            </dd>
                             <dt>Guide</dt>
-                            <dd><a href="https://allenneuraldynamics.github.io/clabe/articles/hub/" target="_blank" rel="noopener">The hub</a></dd>
+                            <dd><a href="https://allenneuraldynamics.github.io/clabe/reference/hub/" target="_blank" rel="noopener">The hub</a></dd>
                         </dl>
                     </About>
                 </SettingsPanel>
@@ -209,6 +218,26 @@
 }
 
 @code {
+    private string McpCommand =>
+        $"claude mcp add --transport http clabe {McpUrl} --header \"Authorization: Bearer <token>\"";
+    private string McpJson =>
+        $"{{\"mcpServers\": {{\"clabe\": {{\"url\": \"{McpUrl}\", \"headers\": {{\"Authorization\": \"Bearer <token>\"}}}}}}}}";
+    private int _mcpCopied = -1;
+
+    /// <summary>Copies an MCP setup snippet, then says so for a moment.</summary>
+    private async Task CopyMcp(string text, int which)
+    {
+        var module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/report.js");
+        var ok = await module.InvokeAsync<bool>("copyText", text);
+        await module.DisposeAsync();
+        if (!ok) return;
+        _mcpCopied = which;
+        StateHasChanged();
+        await Task.Delay(2000);
+        _mcpCopied = -1;
+    }
+
+    private string McpUrl => new Uri(new Uri(Navigation.BaseUri), "mcp").ToString();
     private List<RigStatus>? _rigs;
     private string? _version; // the hub's clabe, next to its name
     private string? _error;
