@@ -157,6 +157,7 @@ def _utc(value: datetime.datetime | None) -> str | None:
 
 
 def _now() -> datetime.datetime:
+    """The current time, in UTC."""
     return datetime.datetime.now(datetime.UTC)
 
 
@@ -357,6 +358,7 @@ class SessionStore:
         return self.files / f"{run_id}.zip"
 
     def _sidecar(self, run_id: str) -> Path:
+        """Where the sidecar of run ``run_id`` (its row and timeline, as JSON) is (or would be)."""
         return self.files / f"{run_id}.json"
 
     def _write_sidecar(self, run_id: str) -> None:
@@ -419,6 +421,7 @@ class SessionStore:
     # --- reading -------------------------------------------------------------------------------------------------
 
     def _row(self, run_id: str) -> sqlite3.Row | None:
+        """The table row of session ``run_id``, if known (the caller holds the lock)."""
         return self._db.execute("SELECT * FROM sessions WHERE run_id = ?", (run_id,)).fetchone()
 
     def get(self, run_id: str) -> StoredSession | None:
