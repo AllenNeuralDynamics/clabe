@@ -95,6 +95,7 @@ nav = [
       { "clabe.aind" = "api/aind.md" },
       { "clabe.aind.watchdog" = "api/aind/watchdog.md" },
       { "clabe.aind.data_schema" = "api/aind/data_schema.md" },
+      { "clabe.aind.powerlims" = "api/aind/powerlims.md" },
       { "clabe.aind.curriculum" = "api/aind/curriculum.md" },
       { "clabe.aind.confierge" = "api/aind/confierge.md" },
       { "clabe.aind.modifiers" = "api/aind/modifiers.md" },

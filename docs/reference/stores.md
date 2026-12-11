@@ -162,10 +162,10 @@ store.write(SUGGESTION, next_trainer_state)
 - With `history=1` (the default), the store uses the latest suggestion without asking. A higher value offers a pick
   list.
 - The endpoint needs no credentials, only access to the institute network.
-- `base_url` and `timeout` come from the `curriculum_api` section of `clabe.yml`:
+- `base_url` and `timeout` come from the `powerlims_api` section of `clabe.yml`, shared by every PowerLIMS client:
 
 ```yaml
-curriculum_api:
+powerlims_api:
   base_url: "https://lpcf1d2778.execute-api.us-west-2.amazonaws.com/v1/"
   timeout: 10
 ```

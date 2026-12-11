@@ -4,31 +4,20 @@ import json
 import logging
 from collections.abc import Sequence
 from datetime import datetime
-from typing import Any, ClassVar, TypeVar
+from typing import Any, TypeVar
 
 import requests
 from aind_behavior_curriculum import TrainerState
 from pydantic import BaseModel, ValidationError, field_validator
 
-from ..settings import ServiceSettings
 from ..stores._base import Candidate, Kind, KindLike, Scope, StoreBase, as_kind
+from .powerlims import PowerLimsApiSettings
 
 logger = logging.getLogger(__name__)
 
-_DEFAULT_BASE_URL = "https://lpcf1d2778.execute-api.us-west-2.amazonaws.com/v1/"
-_REQUEST_TIMEOUT = 10
 _DEFAULT_HISTORY = 1
 
 T = TypeVar("T")
-
-
-class CurriculumApiSettings(ServiceSettings):
-    """Settings for the curriculum API, read from the ``curriculum_api`` section of ``clabe.yml``."""
-
-    __yml_section__: ClassVar[str | None] = "curriculum_api"
-
-    base_url: str = _DEFAULT_BASE_URL
-    timeout: float = _REQUEST_TIMEOUT
 
 
 class CurriculumSuggestion(BaseModel):
@@ -56,8 +45,8 @@ class CurriculumSuggestion(BaseModel):
 class CurriculumApiClient:
     """A minimal client for the ``/behavior_settings`` endpoints."""
 
-    def __init__(self, settings: CurriculumApiSettings | None = None) -> None:
-        self.settings = settings or CurriculumApiSettings()
+    def __init__(self, settings: PowerLimsApiSettings | None = None) -> None:
+        self.settings = settings or PowerLimsApiSettings()
         self._session = requests.Session()
 
     @property
@@ -117,7 +106,7 @@ class CurriculumStore(StoreBase):
     ) -> None:
         """
         Args:
-            client: The API client. Defaults to one built from ``CurriculumApiSettings``.
+            client: The API client. Defaults to one built from ``PowerLimsApiSettings``.
             history: How many recent suggestions to offer. At the default of 1 the
                 latest suggestion is used without prompting.
             scope: Initial scope.

@@ -6,14 +6,15 @@ pytest.importorskip("requests")
 
 from aind_behavior_curriculum import TrainerState
 
-from clabe.aind.curriculum import CurriculumApiClient, CurriculumApiSettings, CurriculumStore
+from clabe.aind.curriculum import CurriculumApiClient, CurriculumStore
+from clabe.aind.powerlims import PowerLimsApiSettings
 from clabe.stores import Kind
 
 SUGGESTION = Kind.from_trainer_state()
 
 
 def _client(json_payload):
-    client = CurriculumApiClient(CurriculumApiSettings(base_url="http://api.test/v1"))
+    client = CurriculumApiClient(PowerLimsApiSettings(base_url="http://api.test/v1"))
     response = MagicMock()
     response.json.return_value = json_payload
     client._session = MagicMock()
