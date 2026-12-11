@@ -30,6 +30,10 @@ from ._manifest import RunManifest, collect_manifest, finish_manifest, write_man
 
 logger = logging.getLogger(__name__)
 
+#: Seconds the exit prompt of a run the daemon launched waits at most, when it would otherwise wait for a key: its
+#: window can be closed without ending the run, which must not keep the rig busy until the next day.
+DAEMON_EXIT_DEADLINE = 30 * 60
+
 TModel = TypeVar("TModel", bound=pydantic.BaseModel)
 TLauncher = TypeVar("TLauncher", bound="Launcher")
 
@@ -591,6 +595,7 @@ class Launcher:
         elif run is not None and not interactive and timeout:
             self._wait_for_close(run, timeout)  # headless: give browsers a chance to close the session
         elif not _force and timeout != 0:
+            timeout = self._exit_deadline(timeout)
             if run is not None:
                 run.begin_closing(_deadline(timeout))
             closed_by = "local"
@@ -607,13 +612,23 @@ class Launcher:
                 if self._last_run is None or str(answer).strip().lower() != "report":
                     break
                 self._report_issue(self._last_run)
-                timeout = None  # someone is at the screen: wait for them to leave
+                timeout = self._exit_deadline(None)  # someone is at the screen: wait for them to leave
             if run is not None:
                 run.close(client=closed_by)  # no-op when a remote client closed it first
         self._stop_serving()
         # Tear down the client (e.g. leave the persistent TUI) and stop asking through it.
         self.client.close()
         self._ui_binding.__exit__(None, None, None)
+
+    @staticmethod
+    def _exit_deadline(timeout: float | None) -> float | None:
+        """How long the exit prompt waits: ``timeout``, but at most `DAEMON_EXIT_DEADLINE` in a run the daemon
+        launched (its window can be closed while the run goes on, and nobody would be left to press Enter)."""
+        from ..server._server import ANNOUNCE_ENV
+
+        if not os.environ.get(ANNOUNCE_ENV):
+            return timeout
+        return DAEMON_EXIT_DEADLINE if timeout is None else min(timeout, DAEMON_EXIT_DEADLINE)
 
     def _exit_label(self, timeout: float | None) -> str:
         """The exit prompt: Enter exits; after a run, typing ``report`` reports an issue first."""

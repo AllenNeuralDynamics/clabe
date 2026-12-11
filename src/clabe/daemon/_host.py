@@ -472,6 +472,9 @@ class Host:
                             "cwd": str(repository.path),
                             "token": terminal_token,
                             "address_file": str(terminal),
+                            # closing the last window at the closing screen ends the run
+                            "close_url": f"http://127.0.0.1:{port}/api/close",
+                            "close_token": token,
                         }
                     ),
                     encoding="utf-8",
