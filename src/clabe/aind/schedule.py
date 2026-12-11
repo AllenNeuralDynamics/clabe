@@ -39,10 +39,6 @@ class ScheduleError(RuntimeError):
     """The schedule could not be read: the API was unreachable or answered with an error."""
 
 
-class InvalidSettingsError(ValueError):
-    """LIMS holds a settings row that does not validate."""
-
-
 class BehaviorRow(BaseModel):
     """A behavior settings row."""
 
@@ -82,6 +78,7 @@ class PlannedEvent(BaseModel):
     """A mouse's planned event."""
 
     event_id: str | None = None
+    event_name: str | None = None
     mouse_id: str | None = None
     instrument: str | None = None
     start: datetime.datetime | None = None
@@ -110,12 +107,22 @@ class PlannedEvent(BaseModel):
         return at - end if at > end else datetime.timedelta(0)
 
 
-def _parse_event(item: dict[str, Any]) -> PlannedEvent:
-    """Validates an event in JSON mode, which turns the curriculum graph's string keys back into ints."""
+def _parse_event(item: dict[str, Any]) -> PlannedEvent | None:
+    """Validates an event in JSON mode, which turns the curriculum graph's string keys back into ints. ``None``,
+    logged, when it does not validate."""
     try:
         return PlannedEvent.model_validate_json(json.dumps(item))
     except ValidationError as e:
-        raise InvalidSettingsError(f"LIMS event {item.get('event_id')} is invalid: {e}") from e
+        logger.warning("Skipping LIMS event %s, which does not validate: %s", item.get("event_id"), e)
+        return None
+
+
+def _local_day_in_utc(day: datetime.date) -> tuple[datetime.datetime, datetime.datetime]:
+    """The first and last instant of ``day`` in this machine's time zone, in UTC. Each midnight takes its own offset,
+    so a day with a daylight saving change spans 23 or 25 hours."""
+    start = datetime.datetime.combine(day, datetime.time()).astimezone()
+    next_start = datetime.datetime.combine(day + datetime.timedelta(days=1), datetime.time()).astimezone()
+    return start.astimezone(datetime.UTC), (next_start - datetime.timedelta(microseconds=1)).astimezone(datetime.UTC)
 
 
 class ScheduleClient:
@@ -135,9 +142,10 @@ class ScheduleClient:
         """The configured base URL, ending with a single slash."""
         return self.settings.base_url.rstrip("/") + "/"
 
-    def events(self, **filters: Any) -> list[PlannedEvent]:
+    def events(self, **filters: Any) -> tuple[list[PlannedEvent], list[str]]:
         """
-        Returns every event matching the filters, in order of start time.
+        Returns every event matching the filters, in order of start time, and the ids of those that do not validate,
+        which are left out.
 
         Args:
             **filters: The endpoint's query parameters, e.g. ``mouse_id``, ``instrument``,
@@ -145,23 +153,28 @@ class ScheduleClient:
 
         Raises:
             ScheduleError: If the API could not be reached or answered with an error.
-            InvalidSettingsError: If an event does not validate.
         """
         params = {k: ("true" if v is True else v) for k, v in filters.items() if v is not None}
         params["limit"] = 100
         events: list[PlannedEvent] = []
+        invalid: list[str] = []
         while True:
             page = self._get("planned_events", params)
-            events.extend(_parse_event(item) for item in page.get("items", []))
+            for item in page.get("items", []):
+                event = _parse_event(item)
+                if event is None:
+                    invalid.append(str(item.get("event_id")))
+                else:
+                    events.append(event)
             if not page.get("next_page_token"):
-                return sorted(events, key=lambda e: e.start or _NEVER)
+                return sorted(events, key=lambda e: e.start or _NEVER), invalid
             params["page_token"] = page["next_page_token"]
 
-    def events_on(self, day: datetime.date, **filters: Any) -> list[PlannedEvent]:
-        """Returns the events starting on ``day`` in this machine's time zone (see `ScheduleClient.events`)."""
-        start = datetime.datetime.combine(day, datetime.time()).astimezone()
-        end = start + datetime.timedelta(days=1, microseconds=-1)
-        return self.events(start_gte=start.isoformat(), start_lte=end.isoformat(), **filters)
+    def events_on(self, day: datetime.date, **filters: Any) -> tuple[list[PlannedEvent], list[str]]:
+        """Returns the events starting on ``day``, midnight to midnight in this machine's time zone (see
+        `ScheduleClient.events`)."""
+        start_gte, start_lte = _local_day_in_utc(day)
+        return self.events(start_gte=start_gte.isoformat(), start_lte=start_lte.isoformat(), **filters)
 
     def _get(self, path: str, params: dict[str, Any]) -> dict[str, Any]:
         """Sends a GET and returns the decoded body, raising `ScheduleError` on any failure."""
@@ -188,6 +201,7 @@ class ScheduleMatch:
         event: The chosen event, or ``None`` when none applies.
         placement: ``here`` (this rig), ``elsewhere`` (the mouse is only scheduled on other rigs) or ``none``.
         error: Why the schedule could not be read, if it could not.
+        invalid: The ids of the subject's events that do not validate, which were left out.
     """
 
     subject: str
@@ -197,6 +211,7 @@ class ScheduleMatch:
     event: PlannedEvent | None = None
     placement: Literal["here", "elsewhere", "none"] = "none"
     error: str | None = None
+    invalid: tuple[str, ...] = ()
 
     @property
     def behavior(self) -> BehaviorRow | None:
@@ -279,12 +294,11 @@ class ScheduleStore(StoreBase):
 
     def match(self, *, scope: Scope | None = None) -> ScheduleMatch:
         """
-        Returns the event the session in scope is running, reading the schedule on first use. An unreachable API
-        is not raised: the match has no event and an ``error``.
+        Returns the event the session in scope is running, reading the schedule on first use. Neither an
+        unreachable API nor events that do not validate are raised: the match records them.
 
         Raises:
             LookupError: If ``subject`` or ``task_name`` is missing from scope.
-            InvalidSettingsError: If one of the subject's events does not validate.
         """
         merged = self._merge_scope(scope)
         subject, task_name = merged.get("subject"), merged.get("task_name")
@@ -295,16 +309,18 @@ class ScheduleStore(StoreBase):
             at = self._clock()
             try:
                 with ui.activity(f"Reading the LIMS schedule for {subject}..."):
-                    events = self._client.events_on(
-                        at.date(), mouse_id=subject, settings=[f"behavior:{task_name}"], expand_settings=True
+                    events, invalid = self._client.events_on(
+                        at.astimezone().date(),
+                        mouse_id=subject,
+                        settings=[f"behavior:{task_name}"],
+                        expand_settings=True,
                     )
             except ScheduleError as e:
                 logger.warning("Could not read the LIMS schedule for %s: %s", subject, e)
                 self._matches[key] = ScheduleMatch(subject, task_name, self.instrument, at, error=str(e))
             else:
-                self._matches[key] = find_event(
-                    events, subject=subject, task_name=task_name, instrument=self.instrument, at=at
-                )
+                match = find_event(events, subject=subject, task_name=task_name, instrument=self.instrument, at=at)
+                self._matches[key] = dataclasses.replace(match, invalid=tuple(invalid))
         return self._matches[key]
 
     def scheduled_subjects(self) -> list[str]:
@@ -316,7 +332,7 @@ class ScheduleStore(StoreBase):
         """
         if self.instrument is None:
             return []
-        events = self._client.events_on(self._clock().date(), instrument=self.instrument)
+        events, _ = self._client.events_on(self._clock().astimezone().date(), instrument=self.instrument)
         return list(dict.fromkeys(e.mouse_id for e in events if e.mouse_id))
 
     def _candidates(self, kind: Kind[_T], scope: Scope) -> Sequence[Candidate[_T]]:
@@ -324,11 +340,12 @@ class ScheduleStore(StoreBase):
         self._require_trainer_state(kind)
         match = self.match(scope=scope)
         row = match.behavior
-        if row is not None and row.has_trainer_state and row.trainer_state is None:
-            raise InvalidSettingsError(f"LIMS behavior row {row.id} has a trainer state the server could not read.")
         if row is None or row.trainer_state is None:
+            if row is not None and row.has_trainer_state:
+                logger.warning("LIMS behavior row %s has a trainer state the server could not read.", row.id)
             logger.info("The LIMS schedule has no trainer state for %s; using %s.", match.subject, self._fallback)
-            return self._fallback._candidates(kind, self._fallback._merge_scope(scope))
+            states = self._fallback.list(kind, scope=scope)
+            return [Candidate(f"{_stage_name(state)} (curriculum)", state) for state in states]
         label = f"{row.stage_name} (LIMS event on {match.event.instrument if match.event else '?'})"
         return [Candidate(label, row.trainer_state, revision=row.id)]  # type: ignore[list-item]
 
@@ -342,6 +359,12 @@ class ScheduleStore(StoreBase):
         """Raises unless the kind is trainer state, the only kind this store serves."""
         if kind.name != _TRAINER_STATE:
             raise LookupError(f"ScheduleStore only serves {_TRAINER_STATE!r}, not {kind.name!r}.")
+
+
+def _stage_name(trainer_state: Any) -> str:
+    """The trainer state's stage name, or ``?``."""
+    stage = getattr(trainer_state, "stage", None)
+    return stage.name if stage is not None else "?"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -395,6 +418,7 @@ def compare(
     settings_types: Collection[str] = ("behavior",),
     stage: str | None = None,
     time_margin: datetime.timedelta = _TIME_MARGIN,
+    now: datetime.datetime | None = None,
     full_name: Callable[[str], str | None] = _full_name,
 ) -> list[Check]:
     """
@@ -406,28 +430,37 @@ def compare(
         settings_types: What the session records, as LIMS settings types, e.g. ``{"behavior", "fip"}``.
         stage: The stage the session runs.
         time_margin: How far outside the event's window the session may start and still be on time.
+        now: When the session starts, for the time check. Defaults to now.
         full_name: Looks up an experimenter's full name, which is what LIMS has. Defaults to Active Directory.
     """
     event = match.event
     rig = match.instrument or "unknown (aibs_comp_id not set)"
-    now = _clock_time(match.at)
+    at = now or _now()
+    started = _clock_time(at)
     who = ", ".join(experimenter) or _NONE
     recorded = ", ".join(sorted(settings_types)) or _NONE
 
+    unreadable = f"{len(match.invalid)} unreadable LIMS event(s)" if match.invalid else None
     if event is None:
         if match.error is not None:
-            mouse = Check("Mouse", match.subject, "LIMS unreachable", _UNKNOWN)
+            found = Check("Event", match.subject, "LIMS unreachable", _UNKNOWN)
+        elif unreadable:
+            found = Check("Event", match.subject, unreadable, _UNKNOWN)
         else:
-            mouse = Check("Mouse", match.subject, f"No {match.task_name} event today", _BAD)
+            found = Check("Event", match.subject, f"No {match.task_name} event today", _BAD)
         checks = [
-            mouse,
+            found,
             Check("Rig", rig, _NONE),
-            Check("Time", now, _NONE),
+            Check("Time", started, _NONE),
             Check("Experimenter", who, _NONE),
             Check("Modalities", recorded, _NONE),
         ]
     else:
-        checks = [Check("Mouse", match.subject, event.mouse_id or match.subject, _OK)]
+        name = event.event_name or event.event_id or "scheduled"
+        if unreadable:
+            checks = [Check("Event", match.subject, f"{name} ({unreadable})", _UNKNOWN)]
+        else:
+            checks = [Check("Event", match.subject, name, _OK)]
 
         if match.instrument is None:
             checks.append(Check("Rig", rig, event.instrument or "?", _UNKNOWN))
@@ -435,12 +468,12 @@ def compare(
             checks.append(Check("Rig", rig, event.instrument or "?", _OK if match.placement == "here" else _BAD))
 
         window = f"{_clock_time(event.start)}–{_clock_time(event.end)}" if event.end else _clock_time(event.start)
-        offset = event.offset(match.at)
+        offset = event.offset(at)
         if abs(offset) <= time_margin:
-            checks.append(Check("Time", now, window, _OK))
+            checks.append(Check("Time", started, window, _OK))
         else:
             when = "early" if offset < datetime.timedelta(0) else "late"
-            checks.append(Check("Time", f"{now} ({_duration(offset)} {when})", window, _BAD))
+            checks.append(Check("Time", f"{started} ({_duration(offset)} {when})", window, _BAD))
 
         if not event.trainer:
             checks.append(Check("Experimenter", who, "not assigned", _UNKNOWN))
@@ -453,10 +486,12 @@ def compare(
         checks.append(Check("Modalities", recorded, ", ".join(sorted(planned)) or _NONE, modalities_level))
 
     behavior = event.settings.behavior if event is not None else None
-    if behavior is not None and behavior.row is not None and behavior.row.trainer_state is not None:
-        checks.append(Check("Stage", stage or _NONE, f"{behavior.row.stage_name} ({behavior.source})"))
+    row = behavior.row if behavior is not None else None
+    if behavior is not None and row is not None and row.trainer_state is not None:
+        checks.append(Check("Stage", stage or _NONE, f"{row.stage_name} ({behavior.source})"))
     else:
-        checks.append(Check("Stage", f"{stage or _NONE} (curriculum fallback)", _NONE, _UNKNOWN))
+        reason = "trainer state unreadable" if row is not None and row.has_trainer_state else _NONE
+        checks.append(Check("Stage", f"{stage or _NONE} (curriculum fallback)", reason, _UNKNOWN))
     return checks
 
 
@@ -486,7 +521,6 @@ __all__ = [
     "Check",
     "EventSettings",
     "FipRow",
-    "InvalidSettingsError",
     "PlannedEvent",
     "ResolvedSettings",
     "ScheduleClient",

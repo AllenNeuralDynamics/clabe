@@ -195,12 +195,14 @@ if not schedule.confirm(checks):
 ```
 
 - `subject` and `task_name` must be in scope.
-- The event is chosen once per subject and task, and kept: the subject's events today with a behavior row for the
-  task, this rig's first (else another rig's, flagged), then the one going on now, else the nearest.
-- When the schedule has no trainer state for the session (no event, LIMS unreachable, or an event without one), it
-  comes from `fallback`, a `CurriculumStore` by default. Writes go to `fallback`.
-- `compare` flags a start more than `time_margin` (1 h) outside the event's window, another rig, another
-  experimenter, and other modalities.
+- The event is chosen once per subject and task, and kept: the subject's events today (local midnight to midnight)
+  with a behavior row for the task, this rig's first (else another rig's, flagged), then the one going on now, else
+  the nearest.
+- When the schedule has no trainer state for the session (no event, LIMS unreachable, or an event without a readable
+  one), it comes from `fallback`, a `CurriculumStore` by default. Events that do not validate are left out and
+  flagged. Writes go to `fallback`.
+- `compare` flags a start more than `time_margin` (1 h) outside the event's window, measured when it runs, another
+  rig, another experimenter, and other modalities.
 
 ## ConfiergeStore
 

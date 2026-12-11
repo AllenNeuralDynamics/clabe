@@ -1,4 +1,5 @@
 import datetime
+import time
 from typing import Any, Literal
 from unittest.mock import MagicMock
 
@@ -12,12 +13,12 @@ from aind_behavior_curriculum import Stage, Task, TaskParameters, TrainerState
 from clabe import ui
 from clabe.aind.powerlims import PowerLimsApiSettings
 from clabe.aind.schedule import (
-    InvalidSettingsError,
     PlannedEvent,
     ScheduleClient,
     ScheduleError,
     ScheduleMatch,
     ScheduleStore,
+    _local_day_in_utc,
     compare,
     confirm,
     find_event,
@@ -89,22 +90,23 @@ class FakeClient:
 
     base_url = "fake/"
 
-    def __init__(self, items: list[dict[str, Any]] | Exception) -> None:
+    def __init__(self, items: list[dict[str, Any]] | Exception, invalid: list[str] | None = None) -> None:
         self.items = items
+        self.invalid = invalid or []
         self.calls: list[dict[str, Any]] = []
 
-    def events_on(self, day: datetime.date, **filters: Any) -> list[PlannedEvent]:
+    def events_on(self, day: datetime.date, **filters: Any) -> tuple[list[PlannedEvent], list[str]]:
         self.calls.append(filters)
         if isinstance(self.items, Exception):
             raise self.items
         found = [PlannedEvent.model_validate(item) for item in self.items]
-        return [e for e in found if filters.get("instrument") in (None, e.instrument)]
+        return [e for e in found if filters.get("instrument") in (None, e.instrument)], self.invalid
 
 
-def make_store(items, *, instrument: str | None = RIG, fallback=None) -> ScheduleStore:
+def make_store(items, *, instrument: str | None = RIG, fallback=None, invalid=None) -> ScheduleStore:
     return ScheduleStore(
         instrument=instrument,
-        client=FakeClient(items),  # type: ignore[arg-type]
+        client=FakeClient(items, invalid),  # type: ignore[arg-type]
         fallback=fallback or MemoryStore(),
         clock=lambda: NOW,
     ).scoped(subject=MOUSE, task_name=TASK)
@@ -116,7 +118,7 @@ def choose(*items, instrument: str | None = RIG) -> ScheduleMatch:
 
 
 def levels(match: ScheduleMatch, **kwargs) -> dict[str, ui.MessageLevel | None]:
-    return {c.item: c.level for c in compare(match, full_name=lambda _: None, **kwargs)}
+    return {c.item: c.level for c in compare(match, now=NOW, full_name=lambda _: None, **kwargs)}
 
 
 class TestClient:
@@ -127,8 +129,9 @@ class TestClient:
         )
         client = ScheduleClient(PowerLimsApiSettings(base_url="http://api.test/v1"), http=http)
 
-        found = client.events(mouse_id=MOUSE, expand_settings=True)
+        found, invalid = client.events(mouse_id=MOUSE, expand_settings=True)
 
+        assert invalid == []
         assert [e.event_id for e in found] == ["early", "late"]
         first, second = (c.kwargs["params"] for c in http.request.call_args_list)
         assert http.request.call_args_list[0].args == ("GET", "http://api.test/v1/planned_events")
@@ -146,11 +149,33 @@ class TestClient:
         with pytest.raises(ScheduleError, match="HTTP 500"):
             ScheduleClient(http=http).events()
 
-    def test_invalid_event_is_raised(self):
-        bad = event()
+    def test_invalid_events_are_left_out_and_reported(self):
+        bad = event("bad")
         bad["settings"]["behavior"]["row"]["trainer_state"] = {"stage": "not a stage"}
-        with pytest.raises(InvalidSettingsError, match="e1"):
-            ScheduleClient(http=http_returning({"items": [bad]})).events()
+        found, invalid = ScheduleClient(http=http_returning({"items": [bad, event()]})).events()
+        assert [e.event_id for e in found] == ["e1"] and invalid == ["bad"]
+
+    @pytest.mark.parametrize(
+        "day", [datetime.date(2026, 3, 8), datetime.date(2026, 11, 1), datetime.date(2026, 12, 11)]
+    )
+    def test_day_is_local_midnight_to_midnight(self, day):
+        start, end = _local_day_in_utc(day)
+        assert start.tzinfo is datetime.UTC and end.tzinfo is datetime.UTC
+        assert start.astimezone().replace(tzinfo=None) == datetime.datetime.combine(day, datetime.time())
+        next_midnight = (end + datetime.timedelta(microseconds=1)).astimezone().replace(tzinfo=None)
+        assert next_midnight == datetime.datetime.combine(day + datetime.timedelta(days=1), datetime.time())
+
+    @pytest.mark.skipif(not hasattr(time, "tzset"), reason="needs time.tzset")
+    def test_a_daylight_saving_day_spans_23_hours(self, monkeypatch):
+        monkeypatch.setenv("TZ", "America/Los_Angeles")
+        time.tzset()
+        try:
+            start, end = _local_day_in_utc(datetime.date(2026, 3, 8))
+            assert start.isoformat() == "2026-03-08T08:00:00+00:00"
+            assert end - start == datetime.timedelta(hours=23, microseconds=-1)
+        finally:
+            monkeypatch.undo()
+            time.tzset()
 
 
 class TestFindEvent:
@@ -195,11 +220,19 @@ class TestStore:
         fallback.write(TRAINER_STATE, trainer_state("from_curriculum"), scope={"subject": MOUSE, "task_name": TASK})
         assert make_store(items, fallback=fallback).resolve(TRAINER_STATE).stage.name == "from_curriculum"
 
-    def test_unreadable_trainer_state_is_raised(self):
+    def test_unreadable_trainer_state_falls_back_and_is_flagged(self):
         bad = event()
-        bad["settings"]["behavior"]["row"]["trainer_state"] = None
-        with pytest.raises(InvalidSettingsError, match="could not read"):
-            make_store([bad]).resolve(TRAINER_STATE)
+        bad["settings"]["behavior"]["row"]["trainer_state"] = None  # has_trainer_state stays True
+        fallback = MemoryStore()
+        fallback.write(TRAINER_STATE, trainer_state("from_curriculum"), scope={"subject": MOUSE, "task_name": TASK})
+        store = make_store([bad], fallback=fallback)
+        assert store.resolve(TRAINER_STATE).stage.name == "from_curriculum"
+        (stage,) = [c for c in compare(store.match(), now=NOW) if c.item == "Stage"]
+        assert stage.level is UNKNOWN and stage.scheduled == "trainer state unreadable"
+
+    def test_unreadable_events_are_flagged(self):
+        assert levels(make_store([event()], invalid=["bad"]).match())["Event"] is UNKNOWN
+        assert levels(make_store([], invalid=["bad"]).match())["Event"] is UNKNOWN
 
     def test_writes_go_to_the_fallback(self):
         fallback = MemoryStore()
@@ -222,7 +255,7 @@ class TestStore:
 class TestCompare:
     def test_everything_matches(self):
         assert levels(choose(event()), experimenter=["Jane Doe"], stage="stage_a") == {
-            "Mouse": OK,
+            "Event": OK,
             "Rig": OK,
             "Time": OK,
             "Experimenter": OK,
@@ -231,14 +264,20 @@ class TestCompare:
         }
 
     def test_experimenter_matches_through_the_full_name(self):
-        checks = compare(choose(event()), experimenter=["jane.doe"], full_name={"jane.doe": "Jane Doe"}.get)
+        checks = compare(choose(event()), experimenter=["jane.doe"], now=NOW, full_name={"jane.doe": "Jane Doe"}.get)
         assert checks[3].level is OK
         assert levels(choose(event()), experimenter=["john.roe"])["Experimenter"] is BAD
 
     def test_time_margin(self):
         assert levels(choose(event(start="11:15", end="12:00")))["Time"] is OK
-        (time,) = [c for c in compare(choose(event(start="14:00", end="15:00"))) if c.item == "Time"]
-        assert time.level is BAD and "3 h 30 min early" in time.session
+        (late,) = [c for c in compare(choose(event(start="14:00", end="15:00")), now=NOW) if c.item == "Time"]
+        assert late.level is BAD and "3 h 30 min early" in late.session
+
+    def test_time_is_checked_at_compare_not_when_matched(self):
+        match = choose(event(start="14:00", end="15:00"))
+        assert levels(match)["Time"] is BAD
+        (time_check,) = [c for c in compare(match, now=NOW.replace(hour=14, minute=30)) if c.item == "Time"]
+        assert time_check.level is OK
 
     def test_mismatches(self):
         assert levels(choose(event(fip=True)))["Modalities"] is BAD
@@ -246,13 +285,13 @@ class TestCompare:
 
     def test_not_scheduled_or_unreachable(self):
         not_scheduled = levels(choose())
-        assert not_scheduled["Mouse"] is BAD and not_scheduled["Stage"] is UNKNOWN and not_scheduled["Time"] is None
-        assert levels(ScheduleMatch(MOUSE, TASK, RIG, NOW, error="down"))["Mouse"] is UNKNOWN
+        assert not_scheduled["Event"] is BAD and not_scheduled["Stage"] is UNKNOWN and not_scheduled["Time"] is None
+        assert levels(ScheduleMatch(MOUSE, TASK, RIG, NOW, error="down"))["Event"] is UNKNOWN
 
 
 def test_confirm_highlights_rows_and_names_the_mismatches():
     client = use_client(MockClient({"table": False}))
-    checks = compare(choose(event()), experimenter=["john.roe"], full_name=lambda _: None)
+    checks = compare(choose(event()), experimenter=["john.roe"], now=NOW, full_name=lambda _: None)
 
     assert confirm(checks) is False
     (request,) = client.asked
