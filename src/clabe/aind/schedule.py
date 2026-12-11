@@ -22,7 +22,7 @@ from .. import ui
 from ..stores._base import Candidate, Kind, KindLike, Scope, StoreBase, as_kind
 from .curriculum import CurriculumApiClient, CurriculumStore
 from .powerlims import PowerLimsApiSettings
-from .validators import get_active_directory_user, get_aind_rig_name
+from .validators import get_aind_rig_name, validate_username
 
 logger = logging.getLogger(__name__)
 
@@ -391,15 +391,6 @@ _MARKS = {_OK: "✓", _BAD: "✗", _UNKNOWN: "?"}
 _NONE = "—"
 
 
-def _full_name(username: str) -> str | None:
-    """The user's full name from Active Directory, or ``None`` when it cannot be looked up."""
-    try:
-        return get_active_directory_user(username).full_name
-    except Exception as e:  # noqa: BLE001 -- a failed lookup only makes the check inconclusive
-        logger.debug("Could not look up %s in Active Directory: %s", username, e)
-        return None
-
-
 def _duration(delta: datetime.timedelta) -> str:
     """Formats a duration as ``2 h 05 min`` or ``45 min``."""
     hours, minutes = divmod(round(abs(delta).total_seconds() / 60), 60)
@@ -419,7 +410,7 @@ def compare(
     stage: str | None = None,
     time_margin: datetime.timedelta = _TIME_MARGIN,
     now: datetime.datetime | None = None,
-    full_name: Callable[[str], str | None] = _full_name,
+    username: Callable[[str], str | None] = validate_username,
 ) -> list[Check]:
     """
     Compares a session with its scheduled event.
@@ -431,7 +422,8 @@ def compare(
         stage: The stage the session runs.
         time_margin: How far outside the event's window the session may start and still be on time.
         now: When the session starts, for the time check. Defaults to now.
-        full_name: Looks up an experimenter's full name, which is what LIMS has. Defaults to Active Directory.
+        username: Returns the username for a login or a full name, or ``None`` when it cannot. Defaults to the
+            Active Directory lookup. LIMS names the trainer by full name.
     """
     event = match.event
     rig = match.instrument or "unknown (aibs_comp_id not set)"
@@ -478,8 +470,13 @@ def compare(
         if not event.trainer:
             checks.append(Check("Experimenter", who, "not assigned", _UNKNOWN))
         else:
-            names = {n.casefold() for name in experimenter for n in (name, full_name(name)) if n}
-            checks.append(Check("Experimenter", who, event.trainer, _OK if event.trainer.casefold() in names else _BAD))
+            trainer = username(event.trainer)
+            ours = {(username(name) or name).casefold() for name in experimenter}
+            if trainer is not None:
+                level = _OK if trainer.casefold() in ours else _BAD
+            else:  # LIMS's name cannot be resolved: only an exact match can be trusted
+                level = _OK if event.trainer.casefold() in {name.casefold() for name in experimenter} else _UNKNOWN
+            checks.append(Check("Experimenter", who, event.trainer, level))
 
         planned = event.settings.types
         modalities_level = _OK if planned == set(settings_types) else _BAD

@@ -117,8 +117,16 @@ def choose(*items, instrument: str | None = RIG) -> ScheduleMatch:
     return find_event(events, subject=MOUSE, task_name=TASK, instrument=instrument, at=NOW)
 
 
+#: Active Directory, for the tests: a login or a full name gives the login.
+USERS = {"jane.doe": "jane.doe", "jane doe": "jane.doe", "john.roe": "john.roe", "john roe": "john.roe"}
+
+
+def username(name: str) -> str | None:
+    return USERS.get(name.casefold())
+
+
 def levels(match: ScheduleMatch, **kwargs) -> dict[str, ui.MessageLevel | None]:
-    return {c.item: c.level for c in compare(match, now=NOW, full_name=lambda _: None, **kwargs)}
+    return {c.item: c.level for c in compare(match, now=NOW, username=username, **kwargs)}
 
 
 class TestClient:
@@ -227,7 +235,7 @@ class TestStore:
         fallback.write(TRAINER_STATE, trainer_state("from_curriculum"), scope={"subject": MOUSE, "task_name": TASK})
         store = make_store([bad], fallback=fallback)
         assert store.resolve(TRAINER_STATE).stage.name == "from_curriculum"
-        (stage,) = [c for c in compare(store.match(), now=NOW) if c.item == "Stage"]
+        (stage,) = [c for c in compare(store.match(), now=NOW, username=username) if c.item == "Stage"]
         assert stage.level is UNKNOWN and stage.scheduled == "trainer state unreadable"
 
     def test_unreadable_events_are_flagged(self):
@@ -263,20 +271,32 @@ class TestCompare:
             "Stage": None,
         }
 
-    def test_experimenter_matches_through_the_full_name(self):
-        checks = compare(choose(event()), experimenter=["jane.doe"], now=NOW, full_name={"jane.doe": "Jane Doe"}.get)
-        assert checks[3].level is OK
+    def test_experimenter_is_compared_by_username(self):
+        assert levels(choose(event()), experimenter=["jane.doe"])["Experimenter"] is OK
+        assert levels(choose(event()), experimenter=["Jane Doe"])["Experimenter"] is OK
         assert levels(choose(event()), experimenter=["john.roe"])["Experimenter"] is BAD
+
+    def test_unresolvable_trainer_needs_an_exact_match(self):
+        unknown = lambda _: None
+        exact = compare(choose(event()), experimenter=["Jane Doe"], now=NOW, username=unknown)
+        other = compare(choose(event()), experimenter=["jane.doe"], now=NOW, username=unknown)
+        assert exact[3].level is OK and other[3].level is UNKNOWN
 
     def test_time_margin(self):
         assert levels(choose(event(start="11:15", end="12:00")))["Time"] is OK
-        (late,) = [c for c in compare(choose(event(start="14:00", end="15:00")), now=NOW) if c.item == "Time"]
+        (late,) = [
+            c
+            for c in compare(choose(event(start="14:00", end="15:00")), now=NOW, username=username)
+            if c.item == "Time"
+        ]
         assert late.level is BAD and "3 h 30 min early" in late.session
 
     def test_time_is_checked_at_compare_not_when_matched(self):
         match = choose(event(start="14:00", end="15:00"))
         assert levels(match)["Time"] is BAD
-        (time_check,) = [c for c in compare(match, now=NOW.replace(hour=14, minute=30)) if c.item == "Time"]
+        (time_check,) = [
+            c for c in compare(match, now=NOW.replace(hour=14, minute=30), username=username) if c.item == "Time"
+        ]
         assert time_check.level is OK
 
     def test_mismatches(self):
@@ -291,7 +311,7 @@ class TestCompare:
 
 def test_confirm_highlights_rows_and_names_the_mismatches():
     client = use_client(MockClient({"table": False}))
-    checks = compare(choose(event()), experimenter=["john.roe"], now=NOW, full_name=lambda _: None)
+    checks = compare(choose(event()), experimenter=["john.roe"], now=NOW, username=username)
 
     assert confirm(checks) is False
     (request,) = client.asked
