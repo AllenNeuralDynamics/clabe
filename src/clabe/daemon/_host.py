@@ -31,6 +31,17 @@ LIST_TIMEOUT = 300.0
 ARCHIVE_INTERVAL = 3.0
 #: How many of the latest launched runs a (re)started daemon looks at, to archive those that ended unarchived.
 RECOVERED_RUNS = 20
+#: Days the files of launched runs are kept in the runs directory.
+RUNS_KEPT_DAYS = 30
+
+
+def default_runs_directory() -> Path:
+    """Where launched runs' files go by default: ``%LOCALAPPDATA%\\clabe\\runs``, next to the daemon's log. Not the
+    temporary folder: a cleanup there (e.g. Storage Sense) would delete a going run's files, and the daemon would
+    no longer reach it."""
+    from ._install import default_working_directory
+
+    return default_working_directory() / "runs"
 
 
 class HostError(Exception):
@@ -417,18 +428,26 @@ class Host:
         self._leased_by = leased_by
         self._lock = threading.Lock()
         self._current: _Launched | _Attached | None = None
-        self._runs_dir = settings.runs_directory or Path(tempfile.gettempdir()) / "clabe-daemon"
+        self._runs_dir = settings.runs_directory or default_runs_directory()
         self._unarchived: list[_Launched | _Attached] = []  # runs whose session is archived once they end
         self._archive_lock = threading.Lock()
         self._current = self._find_running()
+        self._prune_runs()
 
     def _find_running(self) -> "_Launched | None":
-        """The run a previous daemon launched, if it is still going (its record is in the runs directory). The
-        recent runs it launched that ended unarchived (e.g. while no daemon ran) are archived later."""
-        try:
-            records = sorted(self._runs_dir.glob("*.run.json"), reverse=True)
-        except OSError:
-            return None
+        """The run a previous daemon launched, if it is still going (its record is in the runs directory, or in the
+        temporary folder an older daemon used by default). The recent runs it launched that ended unarchived (e.g.
+        while no daemon ran) are archived later."""
+        folders = [self._runs_dir]
+        if self.settings.runs_directory is None:
+            folders.append(Path(tempfile.gettempdir()) / "clabe-daemon")  # where older daemons kept them
+        records = []
+        for folder in folders:
+            try:
+                records += list(folder.glob("*.run.json"))
+            except OSError:
+                continue
+        records.sort(key=lambda p: p.name, reverse=True)
         running = None
         for index, path in enumerate(records[:RECOVERED_RUNS]):
             try:
@@ -485,6 +504,22 @@ class Host:
         """Archives ended runs every ``interval`` seconds until ``stop`` is set (the daemon's background thread)."""
         while not stop.wait(interval):
             self.archive_ended()
+
+    def _prune_runs(self, days: float = RUNS_KEPT_DAYS) -> None:
+        """Deletes the files of launched runs older than ``days`` days (their output logs, records and terminal
+        addresses), but those of the run going on."""
+        cutoff = time.time() - days * 86400
+        going = self._current.log.name.removesuffix(".log") if isinstance(self._current, _Launched) else None
+        try:
+            files = list(self._runs_dir.iterdir()) if self._runs_dir.is_dir() else []
+        except OSError:
+            return
+        for path in files:
+            try:
+                if path.is_file() and not (going and path.name.startswith(going)) and path.stat().st_mtime < cutoff:
+                    path.unlink()
+            except OSError:
+                continue
 
     def repositories(self) -> list[RepositoryInfo]:
         """The configured repositories."""

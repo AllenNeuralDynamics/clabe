@@ -4,6 +4,10 @@ The run then belongs to the daemon: closing the window stops it cleanly, and a w
 (killed) leaves it going, to be shown again by the next ``clabe run`` (the desktop icon). When a run is already
 going, ``clabe run`` asks whether to resume it or abort it first. Without a daemon that answers (after trying to
 start its task), or outside a configured repository, the run happens in the window, as before.
+
+Once a run is going in the daemon (resumed, or just launched), the experiment never runs in the window as well: a
+second run would fight the first one over the rig. A run that cannot be shown is reported; one that cannot be
+resumed can be aborted (and a new one started) instead.
 """
 
 import logging
@@ -19,6 +23,9 @@ from ._host import RunInfo
 from ._local import DaemonRefused, LocalDaemon, reach
 
 logger = logging.getLogger(__name__)
+
+#: What showing a run the daemon hosts may fail with (the daemon refusing, or its terminal host not answering).
+_SHOW_ERRORS = (httpx.HTTPError, DaemonRefused, OSError)
 
 #: The run arguments forwarded to a run the daemon launches, when set: (field, flag).
 _FLAGS = (
@@ -68,14 +75,15 @@ def describe(run: RunInfo) -> str:
     return f"A run started remotely is in progress: {what}"
 
 
-def ask(run: RunInfo, read_key=None) -> str:
-    """Asks what to do about the going ``run``: ``"resume"``, ``"abort"`` or ``"quit"``."""
+def ask(run: RunInfo, read_key=None, *, resume: bool = True) -> str:
+    """Asks what to do about the going ``run``: ``"resume"`` (unless not offered), ``"abort"`` or ``"quit"``."""
     if read_key is None:
         import msvcrt
 
         read_key = msvcrt.getwch
-    print(f"\n {describe(run)}\n\n   [R] Resume    [A] Abort it and start a new run    [Q] Quit\n", flush=True)
-    choices = {"r": "resume", "a": "abort", "q": "quit", "\x1b": "quit"}
+    options = ("[R] Resume    " if resume else "") + "[A] Abort it and start a new run    [Q] Quit"
+    print(f"\n {describe(run)}\n\n   {options}\n", flush=True)
+    choices = {"a": "abort", "q": "quit", "\x1b": "quit"} | ({"r": "resume"} if resume else {})
     while (key := read_key().lower()) not in choices:
         pass
     return choices[key]
@@ -116,16 +124,30 @@ def _hand_off(daemon: LocalDaemon, cli: Any) -> int | None:
         "from_rig": True,
         "arguments": arguments(cli),
     }
+    resumable = True
     for _ in range(3):
         current = daemon.current()
         if current is not None and current.status != "exited":
-            choice = ask(current)
+            choice = ask(current) if resumable else ask(current, resume=False)
             if choice == "quit":
                 return 0
             if choice == "resume":
-                return _resume(daemon, current)
+                try:
+                    return _resume(daemon, current)
+                except _SHOW_ERRORS as exc:  # never run the experiment here as well: the going run holds the rig
+                    logger.warning("Could not resume the going run: %s", exc)
+                    print(f"\n The going run could not be shown here ({exc}).", flush=True)
+                    resumable = False
+                    continue
             print("Stopping the previous run…", flush=True)
-            daemon.stop(wait=True)
+            try:
+                daemon.stop(wait=True)
+            except _SHOW_ERRORS as exc:  # it may still be going: never start a second run beside it
+                if isinstance(exc, DaemonRefused) and exc.status == 409:
+                    continue  # it ended meanwhile ("No run is going"): ask again, or launch
+                logger.warning("Could not stop the going run: %s", exc)
+                print(f"\n The previous run could not be stopped ({exc}). Stop it from the hub or the daemon's page.")
+                return 1
         try:
             daemon.launch(body)
         except DaemonRefused as exc:
@@ -135,7 +157,16 @@ def _hand_off(daemon: LocalDaemon, cli: Any) -> int | None:
                 print(f"{exc}: running here.", flush=True)
                 return None
             raise
-        return view(daemon)
+        try:
+            return view(daemon)
+        except _SHOW_ERRORS as exc:  # the run is going in the daemon: running it here too would start a second one
+            logger.warning("The launched run could not be shown: %s", exc)
+            print(
+                f"\n The run started on this rig but could not be shown here ({exc}).\n"
+                " Open it from the hub or the daemon's page, or start clabe again to resume or abort it.",
+                flush=True,
+            )
+            return 1
     return None
 
 

@@ -34,7 +34,7 @@ setx DAEMON_CLABE_OTEL_ENDPOINT "collector:4317"               :: where to send 
 | `DAEMON_CLABE_PORT` | `24070` | The daemon's port |
 | `DAEMON_CLABE_HOST` | `0.0.0.0` | Interface to bind (`127.0.0.1`: this PC only) |
 | `DAEMON_CLABE_COMMAND` | `uv;run;--directory;{repository};clabe` | How clabe is called in a repository |
-| `DAEMON_CLABE_RUNS_DIRECTORY` | `%TEMP%\clabe-daemon` | Logs of the runs it starts |
+| `DAEMON_CLABE_RUNS_DIRECTORY` | `%LOCALAPPDATA%\clabe\runs` | Output logs, records and terminal addresses of the runs it starts; kept 30 days. Not in `%TEMP%`: a cleanup there would cut the daemon off a going run |
 | `DAEMON_CLABE_STOP_GRACE` | `30` | Seconds a stopped run has to abort and close before it is ended |
 | `DAEMON_CLABE_REPORTS_DIRECTORY` | `%LOCALAPPDATA%\clabe\reports` | Issue reports waiting for the hub |
 | `DAEMON_CLABE_SESSIONS_DIRECTORY` | `%LOCALAPPDATA%\clabe\sessions` | Archives of ended sessions waiting for the hub (see [Session history](hub.md#session-history)) |
@@ -225,6 +225,10 @@ run to the daemon, which shows it in the same window:
 
   For a run started remotely it says `A run started remotely is in progress`. Abort stops it, then starts the new
   run.
+- Once a run is going in the daemon, the experiment never runs in the window as well: a second run would fight the
+  first over the rig. If Resume cannot show the going run, the question comes back without Resume (abort it and
+  start a new run, or quit). If a run that was just started, or the previous run being aborted, cannot be reached,
+  `clabe run` says so and exits: open the run from the hub or the daemon's page.
 - When the daemon does not answer, `clabe run` starts its task and waits up to 10 seconds. Without a daemon, outside
   its repositories, on a rig reserved remotely, or with `--here`, the run happens in the window and registers itself
   with the daemon, which serves it under `/run/` and reports the PC as busy.
