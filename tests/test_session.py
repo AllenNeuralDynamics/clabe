@@ -87,21 +87,19 @@ class TestSessionBuilder:
         monkeypatch.setattr(os, "makedirs", lambda *a, **k: pytest.fail("makedirs must not be called"))
         builder.build()
 
-    def test_suggested_subjects_are_picked_from_without_the_cache(self, launcher, mock_frontend):
+    def test_suggested_subjects_come_first_and_any_subject_can_be_typed(self, launcher, mock_frontend):
         CacheManager.get_instance().add_to_cache("subjects", "111111")
         builder = SessionBuilder(
             launcher, experimenter_validator=None, subject_suggestions=lambda: ["789012", "222222", "789012"]
         )
-        mock_frontend._ask_pick_mock.return_value = "222222"
+        answer(mock_frontend, autocomplete=["999999"])
 
-        assert builder.choose_subject() == "222222"
-        request = mock_frontend._ask_pick_mock.call_args.args[0]
-        assert request.options == ["789012", "222222"]
-        assert request.default == "789012"
-        assert not request.allow_none
+        assert builder.choose_subject() == "999999"
+        request = mock_frontend._ask_autocomplete_mock.call_args.args[0]
+        assert request.options == ["789012", "222222", "111111"]
         assert "2 scheduled here today" in request.label
-        mock_frontend._ask_autocomplete_mock.assert_not_called()
-        assert "222222" in CacheManager.get_instance().get_cache("subjects")
+        mock_frontend._ask_pick_mock.assert_not_called()
+        assert "999999" in CacheManager.get_instance().get_cache("subjects")
 
     def test_no_suggested_subjects_falls_back_to_typing_one(self, launcher, mock_frontend):
         CacheManager.get_instance().add_to_cache("subjects", "111111")

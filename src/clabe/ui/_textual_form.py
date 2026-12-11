@@ -8,6 +8,7 @@ from typing import Annotated, Any, ClassVar, Literal, cast, get_args, get_origin
 
 from pydantic import TypeAdapter, ValidationError
 from pydantic_core import PydanticUndefined
+from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, ScrollableContainer, Vertical
@@ -16,6 +17,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, DataTable, Footer, Input, Label, Markdown, OptionList, Select, Switch
 from textual_fspicker import FileOpen, Filters, SelectDirectory
 
+from ._messages import ROW_STYLES as _ROW_STYLES
 from ._requests import (
     AcknowledgeRequest,
     FormRequest,
@@ -348,8 +350,9 @@ class _ReadOnlyTableScreen(ModalScreen):
         """Populate the table and focus the confirm button."""
         table = self.query_one("#table-data", DataTable)
         table.add_columns(*[str(column) for column in self._request.columns])
-        for row in self._request.rows:
-            table.add_row(*[_cell(value) for value in row])
+        for index, row in enumerate(self._request.rows):
+            style = _ROW_STYLES.get(self._request.row_level(index))
+            table.add_row(*[Text(_cell(value), style=style or "") for value in row])
         self.query_one("#table-ok", Button).focus()
 
     async def on_button_pressed(self, event: Button.Pressed) -> None:

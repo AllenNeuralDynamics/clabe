@@ -143,9 +143,10 @@
                     <table class="table review">
                         <thead><tr>@foreach (var column in Spec["columns"]?.AsArray() ?? []) { <th>@column</th> }</tr></thead>
                         <tbody>
+                            @{ var rowIndex = 0; }
                             @foreach (var row in Spec["rows"]?.AsArray() ?? [])
                             {
-                                <tr>@foreach (var cell in row?.AsArray() ?? []) { <td class="@CellClass(cell)">@Display(cell)</td> }</tr>
+                                <tr class="@RowClass(rowIndex++)">@foreach (var cell in row?.AsArray() ?? []) { <td class="@CellClass(cell)">@Display(cell)</td> }</tr>
                             }
                         </tbody>
                     </table>
@@ -474,6 +475,12 @@
         JsonValue value when value.GetValueKind() == JsonValueKind.String => value.ToString() is { Length: > 0 } text ? text : "—",
         _ => cell.ToJsonString(),
     };
+
+    /// <summary>The highlight of table row <paramref name="index"/> from the spec's <c>row_levels</c>, as a <c>level-*</c> class.</summary>
+    private string? RowClass(int index) =>
+        Spec["row_levels"]?.AsArray() is { } levels && index < levels.Count && levels[index]?.ToString() is { Length: > 0 } level
+            ? $"level-{level}"
+            : null;
 
     private static string? CellClass(JsonNode? cell) => cell switch
     {

@@ -42,7 +42,7 @@ class SessionBuilder:
                 or None to reject it. If ``None``, names are accepted as typed.
             use_cache: Whether to seed the prompts with previously entered values.
             subject_suggestions: Returns the subjects to pick from, e.g. the mice scheduled on this rig today
-                (``PowerLimsStore.scheduled_subjects``). When it returns none or fails, the user types the subject.
+                (``ScheduleStore.scheduled_subjects``). When it returns none or fails, the user types the subject.
         """
         self._launcher = launcher
         self._experimenter_validator = experimenter_validator
@@ -72,47 +72,26 @@ class SessionBuilder:
 
     def choose_subject(self) -> str:
         """
-        Prompts for a subject.
+        Prompts for a subject, typed or picked from the suggestions.
 
-        When ``subject_suggestions`` yields subjects, the user picks one of them and nothing else.
-        Otherwise (no source, no subjects, or the source failed) the user types one, with previously
-        used subjects offered for autocompletion.
+        The subjects from ``subject_suggestions`` (e.g. the mice scheduled on this rig today) come first, then
+        previously used ones; any other subject can still be typed. When the suggestions fail, only previously
+        used subjects are offered.
 
         Returns:
             The selected or entered subject name.
         """
         suggested = self._suggested_subjects()
-        subject = self._pick_suggested_subject(suggested) if suggested else self._enter_subject()
-        self._cache_manager.add_to_cache("subjects", subject)
-        return subject
-
-    @staticmethod
-    def _pick_suggested_subject(suggested: list[str]) -> str:
-        """Asks the user to pick one of the suggested subjects."""
-        subject: str | None = None
-        while not subject:
-            subject = ui.prompt_pick(
-                ui.PickRequest(
-                    label=f"Subject ({len(suggested)} scheduled here today)",
-                    options=suggested,
-                    default=suggested[0],
-                    allow_none=False,
-                    field="subject",
-                )
-            )
-        return subject
-
-    def _enter_subject(self) -> str:
-        """Asks the user to type a subject, offering previously used ones for autocompletion."""
+        options = list(dict.fromkeys([*suggested, *self._cached_options("subjects")]))
+        label = (
+            f"Subject ({len(suggested)} scheduled here today; type to filter, or enter another)"
+            if suggested
+            else "Subject (type to filter, or enter a new one)"
+        )
         subject = ""
         while not subject:
-            subject = ui.ask(
-                ui.AutoCompleteRequest(
-                    label="Subject (type to filter, or enter a new one)",
-                    options=self._cached_options("subjects"),
-                    field="subject",
-                )
-            )
+            subject = ui.ask(ui.AutoCompleteRequest(label=label, options=options, field="subject"))
+        self._cache_manager.add_to_cache("subjects", subject)
         return subject
 
     def prompt_experimenter(self, strict: bool = True) -> list[str]:

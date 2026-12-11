@@ -21,6 +21,7 @@ from pydantic import (
     create_model,
 )
 
+from ._messages import MessageLevel
 from ._validation import first_error, resolve_field_default, resolve_field_type, validate_path
 
 logger = logging.getLogger(__name__)
@@ -821,6 +822,9 @@ class ReadOnlyTable(Request):
         confirm_label: Label on the affirmative button. Defaults to ``"OK"``.
         cancel_label: Label on the negative button. Defaults to ``"Cancel"``.
         field: Logical field name used in the persisted transcript.
+        row_levels: Optional highlight for each row, aligned to ``rows``: a `MessageLevel` colors the row as a
+            message of that level would be (``ERROR`` red, ``WARNING`` yellow, ``SUCCESS`` green), ``None``
+            leaves it plain. Shorter than ``rows`` leaves the remaining rows plain.
     """
 
     columns: Sequence[str]
@@ -830,6 +834,7 @@ class ReadOnlyTable(Request):
     confirm_label: str = "OK"
     cancel_label: str = "Cancel"
     field: str | None = None
+    row_levels: Sequence[MessageLevel | None] | None = None
 
     prompt_kind: ClassVar[str] = "table"
 
@@ -840,6 +845,11 @@ class ReadOnlyTable(Request):
     def validate_answer(self, value: Any) -> bool:
         """Accepts a strict boolean."""
         return _boolean(value)
+
+    def row_level(self, index: int) -> MessageLevel | None:
+        """The highlight of row ``index``, or ``None`` when it is plain."""
+        levels = self.row_levels or ()
+        return levels[index] if index < len(levels) else None
 
     @classmethod
     def from_records(
