@@ -26,13 +26,13 @@ from .validators import get_active_directory_user, get_aind_rig_name
 
 logger = logging.getLogger(__name__)
 
-T = TypeVar("T")
-RowT = TypeVar("RowT")
+_T = TypeVar("_T")
+_RowT = TypeVar("_RowT")
 
 _TRAINER_STATE = "trainer_state"
 _NEVER = datetime.datetime.max.replace(tzinfo=datetime.UTC)
 #: How far outside its window an event may be and still count as on time.
-DEFAULT_TIME_MARGIN = datetime.timedelta(hours=1)
+_TIME_MARGIN = datetime.timedelta(hours=1)
 
 
 class ScheduleError(RuntimeError):
@@ -59,11 +59,11 @@ class FipRow(BaseModel):
     id: str | None = None
 
 
-class ResolvedSettings(BaseModel, Generic[RowT]):
+class ResolvedSettings(BaseModel, Generic[_RowT]):
     """The settings row of one type that applies to an event, and whether it is ``pinned`` to it or the ``latest``."""
 
     source: str
-    row: RowT | None = None
+    row: _RowT | None = None
 
 
 class EventSettings(BaseModel):
@@ -319,7 +319,7 @@ class ScheduleStore(StoreBase):
         events = self._client.events_on(self._clock().date(), instrument=self.instrument)
         return list(dict.fromkeys(e.mouse_id for e in events if e.mouse_id))
 
-    def _candidates(self, kind: Kind[T], scope: Scope) -> Sequence[Candidate[T]]:
+    def _candidates(self, kind: Kind[_T], scope: Scope) -> Sequence[Candidate[_T]]:
         """The chosen event's trainer state, or the fallback's when the schedule has none."""
         self._require_trainer_state(kind)
         match = self.match(scope=scope)
@@ -332,7 +332,7 @@ class ScheduleStore(StoreBase):
         label = f"{row.stage_name} (LIMS event on {match.event.instrument if match.event else '?'})"
         return [Candidate(label, row.trainer_state, revision=row.id)]  # type: ignore[list-item]
 
-    def write(self, kind: KindLike[T], value: T, *, scope: Scope | None = None) -> None:
+    def write(self, kind: KindLike[_T], value: _T, *, scope: Scope | None = None) -> None:
         """Writes to ``fallback``: the schedule is read-only."""
         self._require_trainer_state(as_kind(kind))
         self._fallback.write(kind, value, scope=self._merge_scope(scope))
@@ -394,7 +394,7 @@ def compare(
     experimenter: Sequence[str] = (),
     settings_types: Collection[str] = ("behavior",),
     stage: str | None = None,
-    time_margin: datetime.timedelta = DEFAULT_TIME_MARGIN,
+    time_margin: datetime.timedelta = _TIME_MARGIN,
     full_name: Callable[[str], str | None] = _full_name,
 ) -> list[Check]:
     """
@@ -482,7 +482,6 @@ def confirm(checks: Sequence[Check], *, title: str = "Session vs. LIMS schedule"
 
 
 __all__ = [
-    "DEFAULT_TIME_MARGIN",
     "BehaviorRow",
     "Check",
     "EventSettings",
