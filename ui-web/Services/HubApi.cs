@@ -16,13 +16,29 @@ public sealed record ReportQuery(
     string Sort = "created_at",
     bool Descending = true,
     int Limit = 50,
+    int Offset = 0,
+    string? RunId = null);
+
+/// <summary>What the session history asks for: filters, sort and page.</summary>
+public sealed record SessionQuery(
+    string? Q = null,
+    string? Rig = null,
+    string? Experiment = null,
+    string? Status = null,
+    string Sort = "last_seen_at",
+    bool Descending = true,
+    int Limit = 50,
     int Offset = 0);
 
-/// <summary>Where a report's files come from: a stored report, or an export opened for a look.</summary>
-public sealed record ReportSource(string Id, bool Inspected)
+/// <summary>Where a file viewer's files come from: a stored report, an export opened for a look, or a session's
+/// archive.</summary>
+public sealed record ReportSource(string Id, bool Inspected, bool Session = false)
 {
     /// <summary>The API path of the source's files (without the token).</summary>
-    public string FilesPath => Inspected ? $"api/hub/inspect/{Id}/files" : $"api/hub/reports/{Id}/files";
+    public string FilesPath =>
+        Session ? $"api/hub/sessions/{Id}/files"
+        : Inspected ? $"api/hub/inspect/{Id}/files"
+        : $"api/hub/reports/{Id}/files";
 }
 
 /// <summary>The hub's API (<c>api/hub</c>), when the page is served by a hub.</summary>
@@ -140,6 +156,7 @@ public sealed class HubApi(HttpClient http, RunApi run)
         Add("rig", query.Rig);
         Add("experiment", query.Experiment);
         Add("status", query.Status);
+        Add("run_id", query.RunId);
         var response = await http.GetAsync($"api/hub/reports?{string.Join('&', args)}");
         await EnsureOk(response);
         return (await response.Content.ReadFromJsonAsync<ReportPage>(Json.Options))!;
@@ -192,6 +209,70 @@ public sealed class HubApi(HttpClient http, RunApi run)
         await EnsureOk(response);
         return (await response.Content.ReadFromJsonAsync<InspectResult>(Json.Options))!;
     }
+
+    // ---------- session history ----------
+
+    public async Task<SessionPage> SessionsAsync(SessionQuery query)
+    {
+        var args = new List<string>
+        {
+            $"sort={query.Sort}",
+            $"order={(query.Descending ? "desc" : "asc")}",
+            $"limit={query.Limit}",
+            $"offset={query.Offset}",
+        };
+        void Add(string name, string? value)
+        {
+            if (!string.IsNullOrWhiteSpace(value))
+            {
+                args.Add($"{name}={Uri.EscapeDataString(value.Trim())}");
+            }
+        }
+        Add("q", query.Q);
+        Add("rig", query.Rig);
+        Add("experiment", query.Experiment);
+        Add("status", query.Status);
+        var response = await http.GetAsync($"api/hub/sessions?{string.Join('&', args)}");
+        await EnsureOk(response);
+        return (await response.Content.ReadFromJsonAsync<SessionPage>(Json.Options))!;
+    }
+
+    /// <summary>One session, with its timeline.</summary>
+    public async Task<SessionDetail> SessionAsync(string runId)
+    {
+        var response = await http.GetAsync($"api/hub/sessions/{Uri.EscapeDataString(runId)}");
+        await EnsureOk(response);
+        return (await response.Content.ReadFromJsonAsync<SessionDetail>(Json.Options))!;
+    }
+
+    /// <summary>How much the stored sessions take, and the limits they are kept within.</summary>
+    public async Task<SessionUsage> SessionUsageAsync()
+    {
+        var response = await http.GetAsync("api/hub/sessions/usage");
+        await EnsureOk(response);
+        return (await response.Content.ReadFromJsonAsync<SessionUsage>(Json.Options))!;
+    }
+
+    public async Task DeleteSessionAsync(string runId) =>
+        await EnsureOk(await http.DeleteAsync($"api/hub/sessions/{Uri.EscapeDataString(runId)}"));
+
+    public async Task<long> DeleteSessionsAsync(IEnumerable<string> runIds)
+    {
+        var response = await http.PostAsJsonAsync("api/hub/sessions/delete", new SessionDeleteBody([.. runIds]), Json.Options);
+        await EnsureOk(response);
+        return (await response.Content.ReadFromJsonAsync<DeleteResult>(Json.Options))!.Deleted;
+    }
+
+    /// <summary>The files of a session's archive.</summary>
+    public async Task<List<ZipEntry>> SessionFilesAsync(string runId)
+    {
+        var response = await http.GetAsync($"api/hub/sessions/{Uri.EscapeDataString(runId)}/files");
+        await EnsureOk(response);
+        return (await response.Content.ReadFromJsonAsync<List<ZipEntry>>(Json.Options))!;
+    }
+
+    /// <summary>A session's archive, to download (the token in the query).</summary>
+    public string SessionZipUrl(string runId) => WithToken($"api/hub/sessions/{Uri.EscapeDataString(runId)}/zip");
 
     /// <summary>A stored report's zip, to download (the token in the query).</summary>
     public string ZipUrl(string id) => WithToken($"api/hub/reports/{id}/zip");

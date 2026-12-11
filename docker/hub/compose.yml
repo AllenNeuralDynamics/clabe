@@ -9,7 +9,9 @@ services:
       dockerfile: docker/hub/Dockerfile
     ports: ["8080:8080"]
     env_file: .env
-    volumes: ["hub-data:/data"]  # hub.db (enrolled rigs, exclusions, reports) and the reports' zips
+    # hub.db (enrolled rigs, exclusions, reports, sessions), the reports' zips and the sessions' archives. HUB_DATA in
+    # .env may name a folder of the host instead (e.g. /srv/clabe-hub): it then survives even `down -v`.
+    volumes: ["${HUB_DATA:-hub-data}:/data"]
     restart: unless-stopped
 
 volumes:

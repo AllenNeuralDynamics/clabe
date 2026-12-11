@@ -1,6 +1,131 @@
 {
   "components": {
     "schemas": {
+      "ArchiveInfo": {
+        "description": "How a session ended on this machine. Stored as ``archive.json`` in its zip.",
+        "properties": {
+          "archived_at": {
+            "format": "date-time",
+            "title": "Archived At",
+            "type": "string"
+          },
+          "clabe_version": {
+            "title": "Clabe Version",
+            "type": "string"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the run recorded its outcome",
+            "title": "Ended At"
+          },
+          "exit_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The process' exit code, when known",
+            "title": "Exit Code"
+          },
+          "experiment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Experiment"
+          },
+          "hostname": {
+            "title": "Hostname",
+            "type": "string"
+          },
+          "origin": {
+            "default": "daemon",
+            "description": "Launched by the daemon, or started from a terminal and announced",
+            "enum": [
+              "daemon",
+              "terminal"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "repository": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The experiment repository's name",
+            "title": "Repository"
+          },
+          "run_id": {
+            "description": "The run's id (its run.json)",
+            "title": "Run Id",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "description": "How it ended: the run's outcome, or stopped/crashed if it recorded none",
+            "enum": [
+              "completed",
+              "aborted",
+              "failed",
+              "stopped",
+              "crashed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "archived_at",
+          "hostname",
+          "clabe_version",
+          "status"
+        ],
+        "title": "ArchiveInfo",
+        "type": "object"
+      },
       "AttachBody": {
         "description": "A run started on this machine outside the daemon (e.g. from a terminal), announcing itself.",
         "properties": {
@@ -27,6 +152,18 @@
           "port": {
             "title": "Port",
             "type": "integer"
+          },
+          "record_dir": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The run's record directory: archived as a session once the run has ended",
+            "title": "Record Dir"
           },
           "repository": {
             "title": "Repository",
@@ -208,6 +345,12 @@
                 "type": "null"
               }
             ]
+          },
+          "sessions_waiting": {
+            "default": 0,
+            "description": "Archives of ended sessions on this machine, not collected by the hub yet",
+            "title": "Sessions Waiting",
+            "type": "integer"
           },
           "status": {
             "enum": [
@@ -1090,7 +1233,7 @@
   "paths": {
     "/api/daemon/info": {
       "get": {
-        "description": "The machine, its clabe version, whether it is running an experiment, and its reports waiting.",
+        "description": "The machine, its clabe version, whether it is running an experiment, and its reports and session\narchives waiting.",
         "operationId": "info_api_daemon_info_get",
         "responses": {
           "200": {
@@ -1515,6 +1658,102 @@
           }
         },
         "summary": "Terminal"
+      }
+    },
+    "/api/daemon/sessions": {
+      "get": {
+        "description": "The archives of ended sessions waiting on this machine for the hub, oldest first.",
+        "operationId": "sessions_api_daemon_sessions_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ArchiveInfo"
+                  },
+                  "title": "Response Sessions Api Daemon Sessions Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Sessions"
+      }
+    },
+    "/api/daemon/sessions/{run_id}": {
+      "delete": {
+        "description": "Deletes a session's archive from this machine (the hub does once it has stored it).",
+        "operationId": "delete_api_daemon_sessions__run_id__delete",
+        "parameters": [
+          {
+            "description": "The run's id",
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "description": "The run's id",
+              "pattern": "^[A-Za-z0-9_-]{1,64}$",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete"
+      },
+      "get": {
+        "description": "A session's archive (its ``archive.json`` and the run's records).",
+        "operationId": "session_api_daemon_sessions__run_id__get",
+        "parameters": [
+          {
+            "description": "The run's id",
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "description": "The run's id",
+              "pattern": "^[A-Za-z0-9_-]{1,64}$",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/zip": {}
+            },
+            "description": "The session's archive"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Session"
       }
     },
     "/api/worker/files": {

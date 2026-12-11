@@ -86,6 +86,7 @@ def report_routes(api: APIRouter, fleet: Fleet, inspections: InspectCache) -> No
         rig: Annotated[str | None, Query(description="Only from this rig")] = None,
         experiment: Annotated[str | None, Query(description="Only of this experiment")] = None,
         status: Annotated[ReportStatus | None, Query(description="Only in this status")] = None,
+        run_id: Annotated[str | None, Query(description="Only about this run (its session)")] = None,
         q: Annotated[str | None, Query(description="Text found (any case) in any field")] = None,
         sort: ReportSort = "created_at",
         order: Literal["asc", "desc"] = "desc",
@@ -94,7 +95,15 @@ def report_routes(api: APIRouter, fleet: Fleet, inspections: InspectCache) -> No
     ) -> ReportPage:
         """The collected reports matching the filters, sorted, a page at a time (``total`` counts every match)."""
         return store().query(
-            rig=rig, experiment=experiment, status=status, q=q, sort=sort, order=order, limit=limit, offset=offset
+            rig=rig,
+            experiment=experiment,
+            status=status,
+            run_id=run_id,
+            q=q,
+            sort=sort,
+            order=order,
+            limit=limit,
+            offset=offset,
         )
 
     @api.get("/reports/{report_id}", response_model=StoredReport)

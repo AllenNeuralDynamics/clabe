@@ -37,6 +37,8 @@ setx DAEMON_CLABE_OTEL_ENDPOINT "collector:4317"               :: where to send 
 | `DAEMON_CLABE_RUNS_DIRECTORY` | `%TEMP%\clabe-daemon` | Logs of the runs it starts |
 | `DAEMON_CLABE_STOP_GRACE` | `30` | Seconds a stopped run has to abort and close before it is ended |
 | `DAEMON_CLABE_REPORTS_DIRECTORY` | `%LOCALAPPDATA%\clabe\reports` | Issue reports waiting for the hub |
+| `DAEMON_CLABE_SESSIONS_DIRECTORY` | `%LOCALAPPDATA%\clabe\sessions` | Archives of ended sessions waiting for the hub (see [Session history](hub.md#session-history)) |
+| `DAEMON_CLABE_SESSIONS_MAX_BYTES` | `2147483648` (2 GB) | Beyond this, the oldest archives waiting for the hub are deleted; unset: no limit |
 | `DAEMON_CLABE_MAX_JOBS` | `4` | Worker: commands run at once for a remote run |
 | `DAEMON_CLABE_MAX_FILE_SIZE` | 50 MB | Worker: largest file a remote run uploads |
 | `DAEMON_CLABE_FILE_TRANSFER_DIR` | `%TEMP%\clabe-worker` | Worker: where uploaded files go |
@@ -251,6 +253,9 @@ run to the daemon, which shows it in the same window:
 | `GET /api/daemon/reports` | The issue reports waiting here |
 | `GET /api/daemon/reports/{id}` | One, as a zip |
 | `DELETE /api/daemon/reports/{id}` | Delete it (the hub, once stored) |
+| `GET /api/daemon/sessions` | The archives of ended sessions waiting here |
+| `GET /api/daemon/sessions/{run_id}` | One, as a zip |
+| `DELETE /api/daemon/sessions/{run_id}` | Delete it (the hub, once stored) |
 | `/run/api/...` | The run's own API (see [Run server](run-server.md)) |
 
 ## Troubleshooting

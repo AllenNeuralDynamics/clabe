@@ -7,6 +7,7 @@ started. Announcing is best effort: when no daemon answers, the run goes on unse
 import logging
 import os
 from collections.abc import Callable
+from pathlib import Path
 
 import httpx
 
@@ -18,7 +19,9 @@ logger = logging.getLogger(__name__)
 TIMEOUT = 1.0
 
 
-def announce(*, port: int, token: str | None, repository: str, experiment: str | None) -> Callable[[], None] | None:
+def announce(
+    *, port: int, token: str | None, repository: str, experiment: str | None, record_dir: Path | None = None
+) -> Callable[[], None] | None:
     """Tells this machine's daemon about the run served on ``port``; returns how to withdraw it, or ``None``.
 
     Never raises: a missing, stopped or busy daemon is logged and the run goes on.
@@ -28,6 +31,7 @@ def announce(*, port: int, token: str | None, repository: str, experiment: str |
         token: The run server's token.
         repository: The experiment repository's name.
         experiment: The workflow's name.
+        record_dir: The run's record directory: the daemon archives it as a session once the run has ended.
     """
     if os.environ.get(ANNOUNCE_ENV):
         return None  # started by the daemon: it already follows the run
@@ -39,6 +43,8 @@ def announce(*, port: int, token: str | None, repository: str, experiment: str |
         base = f"http://127.0.0.1:{settings.port}/api/daemon/runs/attached"
         headers = {"Authorization": f"Bearer {daemon_token}"} if daemon_token else {}
         body = {"port": port, "token": token, "pid": os.getpid(), "repository": repository, "experiment": experiment}
+        if record_dir is not None:
+            body["record_dir"] = str(Path(record_dir).resolve())
         response = httpx.post(base, json=body, headers=headers, timeout=TIMEOUT)
     except Exception as exc:  # noqa: BLE001 -- no daemon (or no settings) must never stop a session
         logger.debug("No daemon to announce the run to: %s", exc)

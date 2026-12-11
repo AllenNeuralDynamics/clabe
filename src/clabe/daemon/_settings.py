@@ -117,6 +117,16 @@ class DaemonSettings(EnvSettings):
         default=None,
         description="Where issue reports wait for the hub to collect them; defaults to %LOCALAPPDATA%\\clabe\\reports",
     )
+    sessions_directory: Path | None = Field(
+        default=None,
+        description="Where ended runs' session archives wait for the hub to collect them; defaults to "
+        "%LOCALAPPDATA%\\clabe\\sessions",
+    )
+    sessions_max_bytes: int | None = Field(
+        default=2 * 1024**3,
+        description="The oldest session archives waiting for the hub are deleted beyond this many bytes (unset: no "
+        "limit)",
+    )
 
     hubs: Annotated[list[str], NoDecode] = Field(
         default_factory=list, description="Hubs this rig enrolls with, e.g. https://hub-vm/clabe (none: no hub)"
@@ -139,6 +149,12 @@ class DaemonSettings(EnvSettings):
         from ..reports import reports_dir
 
         return self.reports_directory or reports_dir()
+
+    def sessions_path(self) -> Path:
+        """Where this machine's session archives wait for the hub (``sessions_directory``, else `sessions_dir`)."""
+        from ._sessions import sessions_dir
+
+        return self.sessions_directory or sessions_dir()
 
     @field_validator("repository_roots", "command", "run_arguments", "hubs", mode="before")
     @classmethod

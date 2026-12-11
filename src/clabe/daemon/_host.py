@@ -27,6 +27,10 @@ logger = logging.getLogger(__name__)
 
 #: Seconds to wait for a repository to list its experiments (a first `uv run` may install its environment).
 LIST_TIMEOUT = 300.0
+#: Seconds between checks for ended runs to archive.
+ARCHIVE_INTERVAL = 3.0
+#: How many of the latest launched runs a (re)started daemon looks at, to archive those that ended unarchived.
+RECOVERED_RUNS = 20
 
 
 class HostError(Exception):
@@ -76,6 +80,9 @@ class AttachBody(BaseModel):
     repository: str
     file: str = MAIN_FILE
     experiment: str | None = None
+    record_dir: str | None = Field(
+        default=None, description="The run's record directory: archived as a session once the run has ended"
+    )
 
 
 class RunInfo(BaseModel):
@@ -125,6 +132,9 @@ class HostInfo(BaseModel):
     run: RunInfo | None
     leased_by: str | None = None
     reports_waiting: int = Field(default=0, description="Issue reports on this machine, not collected by the hub yet")
+    sessions_waiting: int = Field(
+        default=0, description="Archives of ended sessions on this machine, not collected by the hub yet"
+    )
 
 
 class _Launched:
@@ -156,10 +166,29 @@ class _Launched:
         self.terminal_token = terminal_token
         self.started_at = started_at or datetime.datetime.now(datetime.UTC)
         self.port: int | None = None
+        self.stopped = False  # the daemon stopped it (see Host.stop)
+        self.origin: Literal["daemon", "terminal"] = "daemon"
 
     def alive(self) -> bool:
         """Whether the run's process is still going."""
         return self.process.poll() is None if self.process is not None else pid_alive(self.pid)
+
+    def ended(self) -> bool:
+        """Whether the run's process is gone (its session can be archived)."""
+        return not self.alive()
+
+    def record_dir(self) -> Path | None:
+        """The run's record directory, as its server announced it."""
+        try:
+            value = json.loads(self.announce.read_text(encoding="utf-8")).get("record_dir")
+        except (ValueError, OSError, AttributeError):
+            return None
+        return Path(value) if value else None
+
+    @property
+    def archived_marker(self) -> Path:
+        """Exists once the run's session is archived (a restarted daemon does not archive it twice)."""
+        return self.announce.with_suffix(".archived")
 
     def exit_code(self) -> int | None:
         """The run's exit code, once it has ended and when it is known."""
@@ -262,10 +291,24 @@ class _Attached:
         self.token = body.token
         self.port: int | None = body.port
         self.started_at = datetime.datetime.now(datetime.UTC)
+        self.stopped = False
+        self.origin: Literal["daemon", "terminal"] = "terminal"
 
     def alive(self) -> bool:
         """Whether the run's process is still going (and it has not withdrawn)."""
         return self.port is not None and pid_alive(self.body.pid)
+
+    def ended(self) -> bool:
+        """Whether the run's process is gone (it withdraws a moment before it ends)."""
+        return not pid_alive(self.body.pid)
+
+    def record_dir(self) -> Path | None:
+        """The run's record directory, as it announced it."""
+        return Path(self.body.record_dir) if self.body.record_dir else None
+
+    def exit_code(self) -> int | None:
+        """Not known: the run is not the daemon's child."""
+        return None
 
     def poll_port(self) -> int | None:
         """The run server's port."""
@@ -375,23 +418,73 @@ class Host:
         self._lock = threading.Lock()
         self._current: _Launched | _Attached | None = None
         self._runs_dir = settings.runs_directory or Path(tempfile.gettempdir()) / "clabe-daemon"
+        self._unarchived: list[_Launched | _Attached] = []  # runs whose session is archived once they end
+        self._archive_lock = threading.Lock()
         self._current = self._find_running()
 
     def _find_running(self) -> "_Launched | None":
-        """The run a previous daemon launched, if it is still going (its record is in the runs directory)."""
+        """The run a previous daemon launched, if it is still going (its record is in the runs directory). The
+        recent runs it launched that ended unarchived (e.g. while no daemon ran) are archived later."""
         try:
             records = sorted(self._runs_dir.glob("*.run.json"), reverse=True)
         except OSError:
             return None
-        for path in records[:1]:
+        running = None
+        for index, path in enumerate(records[:RECOVERED_RUNS]):
             try:
                 launched = _Launched.from_record(json.loads(path.read_text(encoding="utf-8")))
             except (ValueError, KeyError, TypeError, OSError, ValidationError):
                 continue
-            if launched.alive():
+            if launched.archived_marker.exists():
+                continue
+            if index == 0 and launched.alive():
                 logger.info("Found the run of %s (pid %s) again", launched.body.repository, launched.pid)
-                return launched
-        return None
+                running = launched
+            self._unarchived.append(launched)
+        return running
+
+    def archive_ended(self) -> int:
+        """Archives the session of every followed run that has ended (see `clabe.daemon._sessions`); returns how
+        many were archived. A failure is logged, and the run is not tried again."""
+        from ._sessions import archive_session
+
+        with self._archive_lock:
+            with self._lock:
+                ended = [run for run in self._unarchived if run.ended()]
+                self._unarchived = [run for run in self._unarchived if run not in ended]
+            archived = 0
+            for run in ended:
+                record_dir = run.record_dir()
+                try:
+                    if record_dir is not None and record_dir.is_dir():
+                        archived += (
+                            archive_session(
+                                record_dir,
+                                repository=run.body.repository,
+                                experiment=run.body.experiment or run.body.file,
+                                exit_code=run.exit_code(),
+                                stopped=run.stopped,
+                                origin=run.origin,
+                                directory=self.settings.sessions_path(),
+                                max_bytes=self.settings.sessions_max_bytes,
+                            )
+                            is not None
+                        )
+                    else:
+                        logger.info("No records to archive for the run of %s", run.body.repository)
+                except Exception:
+                    logger.exception("Could not archive the session of %s", run.body.repository)
+                if isinstance(run, _Launched):
+                    try:
+                        run.archived_marker.touch()
+                    except OSError:
+                        pass
+            return archived
+
+    def archive_forever(self, stop: threading.Event, interval: float = ARCHIVE_INTERVAL) -> None:
+        """Archives ended runs every ``interval`` seconds until ``stop`` is set (the daemon's background thread)."""
+        while not stop.wait(interval):
+            self.archive_ended()
 
     def repositories(self) -> list[RepositoryInfo]:
         """The configured repositories."""
@@ -497,6 +590,7 @@ class Host:
             record = self._runs_dir / f"{stamp}-{repository.display_name}.run.json"
             record.write_text(json.dumps(launched.record()), encoding="utf-8")
             self._current = launched
+            self._unarchived.append(launched)
             if terminal is not None and body.window:
                 open_window()
             return launched.info()
@@ -515,6 +609,8 @@ class Host:
             if (owner := self._leased_by()) is not None:
                 raise HostError(f"This machine is in use by {owner}.", status=423)
             self._current = _Attached(body)
+            if not again:
+                self._unarchived.append(self._current)
             logger.info("Following %s (pid %s), started from a terminal", body.repository, body.pid)
             return self._current.info()
 
@@ -530,6 +626,7 @@ class Host:
         current = self._current
         if current is None or not current.alive():
             raise HostError("No run is going.", status=409)
+        current.stopped = True
         asked = _ask_to_abort(current)
         logger.info("Stopping the run of %s (pid %s)", current.body.repository, current.info(tail=0).pid)
         grace = self.settings.stop_grace if asked else min(self.settings.stop_grace, 2.0)

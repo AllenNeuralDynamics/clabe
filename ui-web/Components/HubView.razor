@@ -47,6 +47,10 @@
                 class="tab @(_tab == "reports" ? "on" : "")" @onclick='() => Show("reports")' @onkeydown="OnTabKey">
             <HubIcon Name="inbox" Size="15" /> Reports <span class="n">@Reports</span>
         </button>
+        <button type="button" role="tab" id="tab-history" aria-selected="@(_tab == "history")" aria-controls="panel-history"
+                class="tab @(_tab == "history" ? "on" : "")" @onclick='() => Show("history")' @onkeydown="OnTabKey">
+            <HubIcon Name="clock" Size="15" /> History
+        </button>
         <button type="button" role="tab" id="tab-settings" aria-selected="@(_tab == "settings")" aria-controls="panel-settings"
                 class="tab settings-tab @(_tab == "settings" ? "on" : "")" @onclick='() => Show("settings")' @onkeydown="OnTabKey">
             <HubIcon Name="settings" Size="15" /> Settings
@@ -164,6 +168,12 @@
                 <LiveSessions Rigs="_rigs" />
             </div>
         }
+        else if (_tab == "history")
+        {
+            <div id="panel-history" role="tabpanel" aria-labelledby="tab-history" class="reports-panel">
+                <SessionHistory Rigs="_rigs" HubUnreachable="_unreachable" />
+            </div>
+        }
         else if (_tab == "settings")
         {
             <div id="panel-settings" role="tabpanel" aria-labelledby="tab-settings" class="settings-panel">
@@ -245,8 +255,8 @@
 
     protected override async Task OnInitializedAsync()
     {
-        var tab = System.Web.HttpUtility.ParseQueryString(new Uri(Navigation.Uri).Query)["tab"];
-        _tab = tab is "reports" or "sessions" or "settings" ? tab : "rigs";
+        _tab = TabOf(Navigation.Uri);
+        Navigation.LocationChanged += LocationChanged;
         ReportTime.Changed += TimeChanged;
         try
         {
@@ -293,6 +303,23 @@
 
     private void OpenPalette() => _palette = true;
 
+    private static string TabOf(string uri)
+    {
+        var tab = System.Web.HttpUtility.ParseQueryString(new Uri(uri).Query)["tab"];
+        return tab is "reports" or "sessions" or "history" or "settings" ? tab : "rigs";
+    }
+
+    /// <summary>A link to another tab (a report's session, a session's report) opens that tab.</summary>
+    private void LocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e)
+    {
+        var tab = TabOf(e.Location);
+        if (tab != _tab)
+        {
+            _tab = tab;
+            InvokeAsync(StateHasChanged);
+        }
+    }
+
     private async Task Refresh()
     {
         try
@@ -328,6 +355,7 @@
         var uri = new Uri(Navigation.Uri);
         var query = System.Web.HttpUtility.ParseQueryString(uri.Query);
         query.Remove("report");  // a report's address belongs to the Reports tab
+        query.Remove("session");  // a session's, to the History tab
         if (tab != "rigs")
         {
             query["tab"] = tab;
@@ -342,7 +370,7 @@
 
     private void OnTabKey(KeyboardEventArgs e)
     {
-        string[] tabs = ["rigs", "sessions", "reports", "settings"];
+        string[] tabs = ["rigs", "sessions", "reports", "history", "settings"];
         var at = Array.IndexOf(tabs, _tab);
         if (e.Key is "ArrowRight" or "ArrowLeft")
         {
@@ -355,6 +383,7 @@
     public async ValueTask DisposeAsync()
     {
         ReportTime.Changed -= TimeChanged;
+        Navigation.LocationChanged -= LocationChanged;
         _timer?.Dispose();
         try
         {

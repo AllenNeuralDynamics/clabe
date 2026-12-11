@@ -1,8 +1,11 @@
 """The daemon's HTTP app: its own API under /api/daemon, the run it hosts proxied under /run/, and the web UI."""
 
 import asyncio
+import contextlib
 import logging
 import os
+import threading
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Annotated
 
@@ -21,6 +24,7 @@ from ..workflow import ExperimentListing
 from . import _install, _watchdog
 from ._enroll import enrolling
 from ._host import AttachBody, Host, HostError, HostInfo, LaunchBody, RepositoryInfo, RunInfo
+from ._sessions import RUN_ID_PATTERN, ArchiveInfo, count_sessions, delete_session, list_sessions, session_path
 from ._settings import DaemonSettings
 from ._worker import Worker, worker_router
 
@@ -93,6 +97,38 @@ def _report_routes(api: APIRouter, directory: Path) -> None:
             raise HTTPException(status_code=404, detail=f"No report {report_id}.")
 
 
+def _session_routes(api: APIRouter, directory: Path) -> None:
+    """The routes through which the hub collects the archives of ended sessions (list, download, then delete)."""
+    run_id_param = FastApiPath(pattern=RUN_ID_PATTERN, description="The run's id")
+
+    def existing(run_id: str) -> Path:
+        """The archive of run ``run_id``; 404 if there is none."""
+        path = session_path(run_id, directory)
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail=f"No session archive {run_id}.")
+        return path
+
+    @api.get("/sessions", response_model=list[ArchiveInfo])
+    def sessions() -> list[ArchiveInfo]:
+        """The archives of ended sessions waiting on this machine for the hub, oldest first."""
+        return list_sessions(directory)
+
+    @api.get(
+        "/sessions/{run_id}",
+        response_class=FileResponse,
+        responses={200: {"content": {"application/zip": {}}, "description": "The session's archive"}},
+    )
+    def session(run_id: Annotated[str, run_id_param]) -> FileResponse:
+        """A session's archive (its ``archive.json`` and the run's records)."""
+        return FileResponse(existing(run_id), media_type="application/zip", filename=f"{run_id}.zip")
+
+    @api.delete("/sessions/{run_id}", status_code=204)
+    def delete(run_id: Annotated[str, run_id_param]) -> None:
+        """Deletes a session's archive from this machine (the hub does once it has stored it)."""
+        if not delete_session(run_id, directory):
+            raise HTTPException(status_code=404, detail=f"No session archive {run_id}.")
+
+
 class RestartResult(BaseModel):
     """A restart that is under way."""
 
@@ -154,6 +190,19 @@ def _current_run_routes(api: APIRouter, host: Host) -> None:
         return TerminalAddress(port=port, token=token)
 
 
+@contextlib.asynccontextmanager
+async def _lifespan(host: Host) -> AsyncIterator[None]:
+    """While the daemon serves: it enrolls with its hubs, and archives the sessions of the runs that end."""
+    stop = threading.Event()
+    archiver = threading.Thread(target=host.archive_forever, args=(stop,), name="clabe-daemon-archive", daemon=True)
+    archiver.start()
+    try:
+        async with enrolling(host.settings):
+            yield
+    finally:
+        stop.set()
+
+
 async def _end_soon() -> None:
     """Ends the daemon once its answer is sent (`_watchdog.end_process` flushes the logs first)."""
     await asyncio.sleep(0.5)
@@ -178,18 +227,25 @@ def create_daemon_app(
         version=__version__,
         description="Run experiments on this machine: list repositories and experiments, launch one, and reach the "
         "run's own API under /run/api.",
-        lifespan=lambda _: enrolling(host.settings),
+        lifespan=lambda _: _lifespan(host),
     )
     app.add_middleware(TokenCookies, token=token)
     check = token_check(token)
     api = APIRouter(prefix="/api/daemon", dependencies=[Depends(check)])
 
     reports_directory = host.settings.reports_path()
+    sessions_directory = host.settings.sessions_path()
 
     @api.get("/info", response_model=HostInfo)
     def info() -> HostInfo:
-        """The machine, its clabe version, whether it is running an experiment, and its reports waiting."""
-        return host.info().model_copy(update={"reports_waiting": count_reports(reports_directory)})
+        """The machine, its clabe version, whether it is running an experiment, and its reports and session
+        archives waiting."""
+        return host.info().model_copy(
+            update={
+                "reports_waiting": count_reports(reports_directory),
+                "sessions_waiting": count_sessions(sessions_directory),
+            }
+        )
 
     @api.get("/repositories", response_model=list[RepositoryInfo])
     def repositories() -> list[RepositoryInfo]:
@@ -208,6 +264,7 @@ def create_daemon_app(
 
     _attach_routes(api, host)
     _report_routes(api, reports_directory)
+    _session_routes(api, sessions_directory)
     _restart_routes(api, host)
 
     _current_run_routes(api, host)

@@ -21,6 +21,8 @@ logger = logging.getLogger(__name__)
 #: When set, a started server writes where it listens (JSON: ``port``, ``pid``) to this file, so the process that
 #: launched the run (e.g. the daemon) finds it even after a fallback to another port.
 ANNOUNCE_ENV = "CLABE_SERVER_ANNOUNCE"
+#: The run as a session (``SessionInfo``), written to its record directory when it is no longer served.
+SESSION_FILE = "session.json"
 
 
 def free_port(host: str, start: int, attempts: int = 50) -> int:
@@ -101,8 +103,24 @@ class RunServer:
             time.sleep(0.02)
         logger.info("Serving run %s at %s", self.run.id, self.url)
         if announce := os.environ.get(ANNOUNCE_ENV):
-            Path(announce).write_text(json.dumps({"port": self.port, "pid": os.getpid()}), encoding="utf-8")
+            record_dir = str(Path(self.run.record_dir).resolve()) if self.run.record_dir is not None else None
+            Path(announce).write_text(
+                json.dumps({"port": self.port, "pid": os.getpid(), "record_dir": record_dir}), encoding="utf-8"
+            )
         return self.url
+
+    def write_session(self) -> None:
+        """Writes the run as a session (``GET /api/session``) to ``session.json`` in its record directory, for the
+        session's archive (see `clabe.daemon._sessions`). Never raises."""
+        if self.run.record_dir is None:
+            return
+        from ._app import session_info
+
+        try:
+            path = Path(self.run.record_dir) / SESSION_FILE
+            path.write_text(session_info(self.run).model_dump_json(indent=2), encoding="utf-8")
+        except Exception:
+            logger.warning("Could not write the run's session.json", exc_info=True)
 
     def stop(self, timeout: float = 5.0) -> None:
         """Stops serving; open event streams are closed."""

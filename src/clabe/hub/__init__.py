@@ -12,6 +12,7 @@ if TYPE_CHECKING:
     from ._fleet import EnrollBody, Excluded, Fleet, HubSettings, RigStatus, Waiting
     from ._registry import Exclusion, Registry, RigConfig
     from ._reports import InspectCache, ReportPage, ReportStore, StoredReport, ZipEntry
+    from ._sessions import SessionDetail, SessionPage, SessionStore, StoredSession, TimelineEntry
 
 #: Where each public name lives; loaded on first use (its app needs the frontend extra).
 _LAZY = {
@@ -26,6 +27,11 @@ _LAZY = {
     "ReportStore": "._reports",
     "RigConfig": "._registry",
     "RigStatus": "._fleet",
+    "SessionDetail": "._sessions",
+    "SessionPage": "._sessions",
+    "SessionStore": "._sessions",
+    "StoredSession": "._sessions",
+    "TimelineEntry": "._sessions",
     "StoredReport": "._reports",
     "Waiting": "._fleet",
     "ZipEntry": "._reports",
@@ -55,7 +61,12 @@ __all__ = [
     "ReportStore",
     "RigConfig",
     "RigStatus",
+    "SessionDetail",
+    "SessionPage",
+    "SessionStore",
     "StoredReport",
+    "StoredSession",
+    "TimelineEntry",
     "Waiting",
     "ZipEntry",
     "create_hub_app",

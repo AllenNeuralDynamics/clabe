@@ -94,7 +94,7 @@ def create_app(
     @api.get("/session", response_model=SessionInfo)
     def session() -> SessionInfo:
         """What the run is about so far: session id, subject, experimenter, repository, progress, start and end."""
-        return _session_info(run)
+        return session_info(run)
 
     @api.get("/state", response_model=RunState)
     def state() -> RunState:
@@ -340,7 +340,7 @@ def _launcher_info(run: Run) -> dict[str, object]:
     return reports.describe_launcher(run.launcher)
 
 
-def _session_info(run: Run) -> SessionInfo:
+def session_info(run: Run) -> SessionInfo:
     """The run as a session (see ``GET /api/session``)."""
     state = run.state()
     started = finished = None
