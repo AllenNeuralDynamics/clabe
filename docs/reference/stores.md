@@ -200,8 +200,7 @@ if not schedule.confirm(checks):
 - When the schedule has no trainer state for the session (no event, LIMS unreachable, or an event without one), it
   comes from `fallback`, a `CurriculumStore` by default. Writes go to `fallback`.
 - `compare` flags a start more than `time_margin` (1 h) outside the event's window, another rig, another
-  experimenter, and other modalities. Run `uv run clabe run examples/schedule_check.py --allow-dirty` to see it
-  against a mock schedule.
+  experimenter, and other modalities.
 
 ## ConfiergeStore
 
