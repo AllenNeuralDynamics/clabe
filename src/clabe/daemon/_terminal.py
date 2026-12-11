@@ -16,7 +16,7 @@ import socket
 import sys
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -26,6 +26,9 @@ DEFAULT_SIZE = (120, 30)
 
 #: Seconds between the two size changes that make a terminal UI redraw for a window that just connected.
 REDRAW_PAUSE = 0.3
+
+#: Seconds after the last window leaves before the run's finished session is closed (a window may come back).
+LEAVE_GRACE = 5.0
 
 
 def available() -> bool:
@@ -42,7 +45,16 @@ def available() -> bool:
 class _Host:
     """Runs ``argv`` in a pseudo console and serves it to the windows that connect."""
 
-    def __init__(self, argv: list[str], *, cwd: str, token: str, size: tuple[int, int] = DEFAULT_SIZE) -> None:
+    def __init__(
+        self,
+        argv: list[str],
+        *,
+        cwd: str,
+        token: str,
+        size: tuple[int, int] = DEFAULT_SIZE,
+        on_last_leave: Callable[[], None] | None = None,
+        leave_grace: float = LEAVE_GRACE,
+    ) -> None:
         from winpty import PtyProcess
 
         self.token = token
@@ -50,6 +62,8 @@ class _Host:
         self.pty = PtyProcess.spawn(argv, cwd=cwd, env=dict(os.environ), dimensions=(size[1], size[0]))
         self._lock = threading.Lock()
         self._windows: list[socket.socket] = []
+        self._on_last_leave = on_last_leave
+        self._leave_grace = leave_grace
         self.listener = socket.create_server(("127.0.0.1", 0))
 
     def serve(self, address_file: Path) -> int:
@@ -110,7 +124,21 @@ class _Host:
         with self._lock:
             if window in self._windows:
                 self._windows.remove(window)
+            last = not self._windows
         _close(window)
+        if last and self._on_last_leave is not None:
+            threading.Thread(target=self._after_last_leave, name="clabe-terminal-left", daemon=True).start()
+
+    def _after_last_leave(self) -> None:
+        """Calls ``on_last_leave`` once no window has come back within the grace period."""
+        time.sleep(self._leave_grace)
+        with self._lock:
+            if self._windows:
+                return
+        try:
+            self._on_last_leave()  # type: ignore[misc]
+        except Exception:  # the host goes on serving the run
+            logger.warning("Could not tell the run its last window left", exc_info=True)
 
     def resize(self, columns: int, rows: int) -> None:
         """Gives the console a window's size; the same size redraws it (a window that just connected sees it)."""
@@ -196,11 +224,28 @@ class TerminalConnection:
 def main(argv: list[str] | None = None) -> int:
     """``python -m clabe.daemon._terminal <spec.json>``: hosts the run the spec describes; exits with its code.
 
-    The spec (JSON) holds ``argv``, ``cwd``, ``token`` and ``address_file`` (where the host writes its port).
+    The spec (JSON) holds ``argv``, ``cwd``, ``token`` and ``address_file`` (where the host writes its port); and,
+    optionally, ``close_url`` and ``close_token``: the run server's ``/api/close``, called when the last window
+    leaves, so closing the window at the closing screen ends the run (while it goes on, the run refuses it).
     """
     spec = json.loads(Path((argv or sys.argv[1:])[0]).read_text(encoding="utf-8"))
-    host = _Host(list(spec["argv"]), cwd=spec["cwd"], token=spec["token"])
+    close_url = spec.get("close_url")
+    on_last_leave = close_session(close_url, spec.get("close_token")) if close_url else None
+    host = _Host(list(spec["argv"]), cwd=spec["cwd"], token=spec["token"], on_last_leave=on_last_leave)
     return host.serve(Path(spec["address_file"]))
+
+
+def close_session(url: str, token: str | None) -> Callable[[], None]:
+    """Closes the finished run's session at ``url`` (its ``/api/close``); a run still going refuses it."""
+
+    def close() -> None:
+        import httpx
+
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        answer = httpx.post(url, json={"client": "window"}, headers=headers, timeout=5.0)
+        logger.info("The last window left; closing the session: %s", answer.status_code)
+
+    return close
 
 
 if __name__ == "__main__":

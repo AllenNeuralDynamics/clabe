@@ -243,3 +243,31 @@ def test_an_aborted_headless_run_keeps_its_timeout(mock_base_launcher):
     assert time.monotonic() - started < 2
     assert _closed_by(run) == "timeout"
     browser.join(6)
+
+
+@pytest.mark.parametrize(("code", "failed"), [(0, False), (-1, False), (-1, True)])
+def test_a_daemon_run_does_not_wait_at_its_exit_prompt_forever(mock_base_launcher, monkeypatch, code, failed):
+    """Its window can be closed while the run goes on: nobody may be left to press Enter."""
+    from clabe.server._server import ANNOUNCE_ENV
+
+    monkeypatch.setenv(ANNOUNCE_ENV, "announce.json")
+    monkeypatch.setattr("clabe.launcher._base.DAEMON_EXIT_DEADLINE", 0.2)
+    mock_base_launcher.client = _BlockingFrontend()
+    run = _finished_run()
+    mock_base_launcher._served_run = run
+    started = time.monotonic()
+    mock_base_launcher._exit(code, timeout=None, failed=failed)
+    assert time.monotonic() - started < 5
+    assert _closed_by(run) == "timeout"
+    assert run.state().closing.deadline is not None
+
+
+def test_a_daemon_run_keeps_a_shorter_exit_timeout(mock_base_launcher, monkeypatch):
+    from clabe.server._server import ANNOUNCE_ENV
+
+    monkeypatch.setenv(ANNOUNCE_ENV, "announce.json")
+    assert mock_base_launcher._exit_deadline(None) == 30 * 60
+    assert mock_base_launcher._exit_deadline(60) == 60
+    assert mock_base_launcher._exit_deadline(10_000) == 30 * 60
+    monkeypatch.delenv(ANNOUNCE_ENV)
+    assert mock_base_launcher._exit_deadline(None) is None
