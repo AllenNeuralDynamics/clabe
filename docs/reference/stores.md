@@ -7,6 +7,7 @@ Every store backend clabe ships, how to combine them, and how to write one. [Con
 | [`LocalFileStore`][clabe.stores.LocalFileStore] | any kind | Pick list over files | — |
 | [`MemoryStore`][clabe.stores.MemoryStore] | any kind | Pick list over records | — |
 | [`CurriculumStore`][clabe.aind.curriculum.CurriculumStore] | `trainer_state` only | Pick list over recent suggestions | `aind-services` |
+| [`ScheduleStore`][clabe.aind.schedule.ScheduleStore] | `trainer_state` only | The scheduled event's, else the curriculum's | `aind-services` |
 | [`ConfiergeStore`][clabe.aind.confierge.ConfiergeStore] | one ficus namespace | Never | `aind-services` |
 | [`CompositeStore`][clabe.stores.CompositeStore] | whatever it routes | The routed backend's | — |
 
@@ -169,6 +170,39 @@ powerlims_api:
   base_url: "https://lpcf1d2778.execute-api.us-west-2.amazonaws.com/v1/"
   timeout: 10
 ```
+
+## ScheduleStore
+
+Trainer state from the LIMS schedule (`/planned_events` of the PowerLIMS API, configured by `powerlims_api`): the trainer state of the
+event the session is running. Any other kind raises `LookupError`.
+
+```python
+from clabe import steps
+from clabe.aind import schedule
+from clabe.aind.schedule import ScheduleStore
+from clabe.stores import Kind
+
+lims = ScheduleStore()  # this rig is the aibs_comp_id environment variable; or ScheduleStore(instrument="FRG.12-B")
+session_step = steps.session(subject_suggestions=lims.scheduled_subjects)  # this rig's mice today come first
+
+store = lims.scoped(subject="789012", task_name="AindVrForaging")
+trainer_state = store.resolve(Kind.from_trainer_state())
+
+# Show the session next to what LIMS planned, mismatches highlighted; Continue or Cancel.
+checks = schedule.compare(store.match(), experimenter=["j.doe"], settings_types={"behavior", "fip"})
+if not schedule.confirm(checks):
+    ...
+```
+
+- `subject` and `task_name` must be in scope.
+- The event is chosen once per subject and task, and kept: the subject's events today (local midnight to midnight)
+  with a behavior row for the task, this rig's first (else another rig's, flagged), then the one going on now, else
+  the nearest.
+- When the schedule has no trainer state for the session (no event, LIMS unreachable, or an event without a readable
+  one), it comes from `fallback`, a `CurriculumStore` by default. Events that do not validate are left out and
+  flagged. Writes go to `fallback`.
+- `compare` flags a start more than `time_margin` (1 h) outside the event's window, measured when it runs, another
+  rig, another experimenter, and other modalities.
 
 ## ConfiergeStore
 

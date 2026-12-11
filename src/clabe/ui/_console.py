@@ -17,6 +17,7 @@ from rich.table import Table
 from rich.text import Text
 
 from . import _keys
+from ._messages import ROW_STYLES as _ROW_STYLES
 from ._messages import MessageLevel
 from ._requests import (
     AcknowledgeRequest,
@@ -268,8 +269,8 @@ class ConsoleClient:
     def _ask_table(self, request: ReadOnlyTable) -> bool:
         """Prints the table, then asks a yes/no question."""
         table = Table(*(str(column) for column in request.columns), title=request.title)
-        for row in request.rows:
-            table.add_row(*(str(value) for value in row))
+        for index, row in enumerate(request.rows):
+            table.add_row(*(str(value) for value in row), style=_ROW_STYLES.get(request.row_level(index)))
         self._console.print(table)
         label = request.prompt or f"{request.confirm_label}?"
         return self._ask_confirm(ConfirmRequest(label=label, default=True))

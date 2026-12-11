@@ -1,5 +1,5 @@
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 from aind_behavior_services import Session
 
@@ -33,6 +33,7 @@ class SessionBuilder:
         *,
         experimenter_validator: Callable[[str], str | None] | None = validate_username,
         use_cache: bool = True,
+        subject_suggestions: Callable[[], Sequence[str]] | None = None,
     ) -> None:
         """
         Args:
@@ -40,10 +41,13 @@ class SessionBuilder:
             experimenter_validator: Validates each experimenter name, returning the canonical name to store
                 or None to reject it. If ``None``, names are accepted as typed.
             use_cache: Whether to seed the prompts with previously entered values.
+            subject_suggestions: Returns the subjects to pick from, e.g. the mice scheduled on this rig today
+                (``ScheduleStore.scheduled_subjects``). When it returns none or fails, the user types the subject.
         """
         self._launcher = launcher
         self._experimenter_validator = experimenter_validator
         self._use_cache = use_cache
+        self._subject_suggestions = subject_suggestions
         self._cache_manager = CacheManager.get_instance()
 
     def build(self) -> Session:
@@ -68,20 +72,25 @@ class SessionBuilder:
 
     def choose_subject(self) -> str:
         """
-        Prompts for a subject, offering previously used ones for autocompletion.
+        Prompts for a subject, typed or picked from the suggestions.
+
+        The subjects from ``subject_suggestions`` (e.g. the mice scheduled on this rig today) come first, then
+        previously used ones; any other subject can still be typed. When the suggestions fail, only previously
+        used subjects are offered.
 
         Returns:
             The selected or entered subject name.
         """
+        suggested = self._suggested_subjects()
+        options = list(dict.fromkeys([*suggested, *self._cached_options("subjects")]))
+        label = (
+            f"Subject ({len(suggested)} scheduled here today; type to filter, or enter another)"
+            if suggested
+            else "Subject (type to filter, or enter a new one)"
+        )
         subject = ""
         while not subject:
-            subject = ui.ask(
-                ui.AutoCompleteRequest(
-                    label="Subject (type to filter, or enter a new one)",
-                    options=self._cached_options("subjects"),
-                    field="subject",
-                )
-            )
+            subject = ui.ask(ui.AutoCompleteRequest(label=label, options=options, field="subject"))
         self._cache_manager.add_to_cache("subjects", subject)
         return subject
 
@@ -129,6 +138,17 @@ class SessionBuilder:
             else:
                 validated.append(canonical)
         return validated, invalid
+
+    def _suggested_subjects(self) -> list[str]:
+        """Returns the suggested subjects, or none if there is no source or it fails."""
+        if self._subject_suggestions is None:
+            return []
+        try:
+            return list(dict.fromkeys(self._subject_suggestions()))
+        except Exception as e:  # noqa: BLE001 -- suggestions are a convenience and must never block a session
+            logger.warning("Could not fetch subject suggestions: %s", e)
+            ui.notify(f"Could not fetch today's schedule ({e}). Enter the subject manually.", ui.MessageLevel.WARNING)
+            return []
 
     def _cached_options(self, cache_name: str) -> list[str]:
         """Returns the previously entered values to offer for autocompletion."""

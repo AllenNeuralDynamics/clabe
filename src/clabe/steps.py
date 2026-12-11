@@ -20,7 +20,7 @@ import asyncio
 import inspect
 import os
 import typing
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -39,18 +39,28 @@ __all__ = ["curriculum", "free_space", "preflight", "register", "remote", "revie
 
 
 def session(
-    *, experimenter_validator: Callable[[str], str | None] | None = validate_username, use_cache: bool = True
+    *,
+    experimenter_validator: Callable[[str], str | None] | None = validate_username,
+    use_cache: bool = True,
+    subject_suggestions: Callable[[], Sequence[str]] | None = None,
 ) -> Callable[[Launcher], Session]:
     """A ``session`` step asking who is running and on which animal (see [`SessionBuilder`][clabe.session.SessionBuilder]).
 
     Args:
         experimenter_validator: Validates each experimenter name; ``None`` accepts names as typed.
         use_cache: Whether to seed the prompts with previously entered values.
+        subject_suggestions: Returns the subjects to pick from, e.g. the mice scheduled on this rig today
+            (``ScheduleStore.scheduled_subjects``). With none, or when it fails, the subject is typed.
     """
 
     @step_defaults(title="Session")
     def session(launcher: Launcher) -> Session:
-        return SessionBuilder(launcher, experimenter_validator=experimenter_validator, use_cache=use_cache).build()
+        return SessionBuilder(
+            launcher,
+            experimenter_validator=experimenter_validator,
+            use_cache=use_cache,
+            subject_suggestions=subject_suggestions,
+        ).build()
 
     return session
 

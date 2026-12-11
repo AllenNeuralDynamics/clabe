@@ -29,3 +29,12 @@ _LOGGING_LEVELS = {
     MessageLevel.WARNING: logging.WARNING,
     MessageLevel.ERROR: logging.ERROR,
 }
+
+
+#: The Rich style a highlighted table row takes, by its level (see `ReadOnlyTable.row_levels`).
+ROW_STYLES = {
+    MessageLevel.INFO: "cyan",
+    MessageLevel.SUCCESS: "green",
+    MessageLevel.WARNING: "yellow",
+    MessageLevel.ERROR: "bold red",
+}

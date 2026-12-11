@@ -79,6 +79,7 @@ API_SECTIONS: list[tuple[str, list[tuple[str, str]]]] = [
             ("clabe.aind.data_schema", "clabe.aind.data_schema"),
             ("clabe.aind.powerlims", "clabe.aind.powerlims"),
             ("clabe.aind.curriculum", "clabe.aind.curriculum"),
+            ("clabe.aind.schedule", "clabe.aind.schedule"),
             ("clabe.aind.confierge", "clabe.aind.confierge"),
             ("clabe.aind.modifiers", "clabe.aind.modifiers"),
             ("clabe.aind.waterlog", "clabe.aind.waterlog"),

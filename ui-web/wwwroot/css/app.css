@@ -276,6 +276,11 @@ table.review td { overflow-wrap: anywhere; }
 table.review td.num { font-variant-numeric: tabular-nums; }
 table.review td.empty { color: var(--text-3); }
 table.review td.bool { color: var(--info); font-family: var(--mono); font-size: 0.75rem; }
+/* Rows highlighted by the request's row_levels. */
+table.review tr.level-error td { background: var(--err-soft); color: var(--err); font-weight: 600; }
+table.review tr.level-warning td { background: var(--warn-soft); color: var(--warn); }
+table.review tr.level-success td { color: var(--ok); }
+table.review tr.level-info td { color: var(--info); }
 
 /* failures */
 .prompt-failure { border-color: color-mix(in srgb, var(--err) 35%, var(--border)); }

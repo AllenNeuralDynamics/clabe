@@ -314,8 +314,10 @@ def table(
     confirm_label: str = "OK",
     cancel_label: str = "Cancel",
     field: str | None = None,
+    row_levels: Sequence[MessageLevel | None] | None = None,
 ) -> bool:
-    """Shows a read-only table and asks yes/no (see [`ReadOnlyTable`][clabe.ui.ReadOnlyTable])."""
+    """Shows a read-only table and asks yes/no (see [`ReadOnlyTable`][clabe.ui.ReadOnlyTable]); ``row_levels``
+    highlights rows."""
     return ask(
         ReadOnlyTable(
             columns=columns,
@@ -325,6 +327,7 @@ def table(
             confirm_label=confirm_label,
             cancel_label=cancel_label,
             field=field,
+            row_levels=row_levels,
         )
     )
 
