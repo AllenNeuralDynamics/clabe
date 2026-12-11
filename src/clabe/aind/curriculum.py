@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 
 _DEFAULT_HISTORY = 1
 
-T = TypeVar("T")
+_T = TypeVar("_T")
 
 
 class CurriculumSuggestion(BaseModel):
@@ -118,7 +118,7 @@ class CurriculumStore(StoreBase):
     def __str__(self) -> str:
         return f"{type(self).__name__}({self._client.base_url})"
 
-    def _candidates(self, kind: Kind[T], scope: Scope) -> Sequence[Candidate[T]]:
+    def _candidates(self, kind: Kind[_T], scope: Scope) -> Sequence[Candidate[_T]]:
         """Returns recent suggestions for the subject and task in scope, newest first."""
         self._require_supported(kind)
         subject, task_name = self._required_scope(scope)
@@ -133,7 +133,7 @@ class CurriculumStore(StoreBase):
             if s.trainer_state is not None and s.trainer_state.stage is not None
         ]
 
-    def write(self, kind: KindLike[T], value: T, *, scope: Scope | None = None) -> None:
+    def write(self, kind: KindLike[_T], value: _T, *, scope: Scope | None = None) -> None:
         """Appends a new suggestion for the subject in scope."""
         self._require_supported(as_kind(kind))
         subject, _ = self._required_scope(self._merge_scope(scope))
@@ -145,7 +145,7 @@ class CurriculumStore(StoreBase):
         self._client.add_suggestion(subject, value)
 
     @staticmethod
-    def _require_supported(kind: Kind[T]) -> None:
+    def _require_supported(kind: Kind[_T]) -> None:
         """Raises unless the kind is trainer state, the only kind this backend serves."""
         if kind.name != "trainer_state":
             raise LookupError(f"CurriculumStore only serves 'trainer_state', not {kind.name!r}.")
