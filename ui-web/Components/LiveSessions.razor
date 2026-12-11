@@ -57,7 +57,7 @@
                         {
                             <tr @key="rig.Id" tabindex="0" title="Open the run" @onclick="() => Open(rig)" @onkeydown="e => OnRowKey(e, rig)">
                                 <td class="c-start" title="@(session.StartedAt is { } s ? ReportTime.Both(s) : null)">@Started(session)</td>
-                                <td class="c-rig"><span class="rig">@rig.Id</span></td>
+                                <td class="c-rig"><span class="rig">@HubRigCard.DisplayName(rig)</span></td>
                                 <td class="c-state"><span class="chip @StatusClass(session)" title="@session.Reason">@StatusText(session)</span></td>
                                 <td class="c-exp truncate" title="@session.Experiment">@session.Experiment</td>
                                 <td class="c-subject truncate">@(session.Subject ?? "—")</td>
