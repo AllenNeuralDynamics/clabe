@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
 
 from clabe.daemon import _handoff
@@ -159,21 +160,21 @@ def test_an_idle_rig_launches_the_run_and_shows_it_here(tmp_path, viewed):
 
 def test_aborting_the_going_run_stops_it_first(tmp_path, viewed, monkeypatch):
     daemon = _Daemon(tmp_path, current=_run(from_rig=True, terminal=True))
-    monkeypatch.setattr(_handoff, "ask", lambda run: "abort")
+    monkeypatch.setattr(_handoff, "ask", lambda run, **_: "abort")
     assert _handoff._hand_off(daemon, _cli(experiment_path=daemon.root / "main.py")) == 0
     assert [c[0] for c in daemon.calls] == ["stop", "launch"] and daemon.calls[0] == ("stop", True)
 
 
 def test_resuming_shows_the_going_run(tmp_path, viewed, monkeypatch):
     daemon = _Daemon(tmp_path, current=_run(terminal=True))
-    monkeypatch.setattr(_handoff, "ask", lambda run: "resume")
+    monkeypatch.setattr(_handoff, "ask", lambda run, **_: "resume")
     assert _handoff._hand_off(daemon, _cli(experiment_path=daemon.root / "main.py")) == 0
     assert daemon.calls == [] and viewed == [daemon]
 
 
 def test_resuming_a_run_without_the_terminal_ui_opens_its_page(tmp_path, viewed, monkeypatch):
     daemon = _Daemon(tmp_path, current=_run(terminal=False))
-    monkeypatch.setattr(_handoff, "ask", lambda run: "resume")
+    monkeypatch.setattr(_handoff, "ask", lambda run, **_: "resume")
     opened = []
     monkeypatch.setattr("clabe._process.open_in_browser", opened.append)
     assert _handoff._hand_off(daemon, _cli(experiment_path=daemon.root / "main.py")) == 0
@@ -182,7 +183,7 @@ def test_resuming_a_run_without_the_terminal_ui_opens_its_page(tmp_path, viewed,
 
 def test_quitting_leaves_the_going_run_alone(tmp_path, viewed, monkeypatch):
     daemon = _Daemon(tmp_path, current=_run())
-    monkeypatch.setattr(_handoff, "ask", lambda run: "quit")
+    monkeypatch.setattr(_handoff, "ask", lambda run, **_: "quit")
     assert _handoff._hand_off(daemon, _cli(experiment_path=daemon.root / "main.py")) == 0
     assert daemon.calls == [] and viewed == []
 
@@ -190,7 +191,7 @@ def test_quitting_leaves_the_going_run_alone(tmp_path, viewed, monkeypatch):
 def test_a_run_started_meanwhile_is_asked_about(tmp_path, viewed, monkeypatch):
     daemon = _Daemon(tmp_path, launch_refusals=[(409, _run())])
     asked = []
-    monkeypatch.setattr(_handoff, "ask", lambda run: asked.append(run) or "abort")
+    monkeypatch.setattr(_handoff, "ask", lambda run, **_: asked.append(run) or "abort")
     assert _handoff._hand_off(daemon, _cli(experiment_path=daemon.root / "main.py")) == 0
     assert len(asked) == 1 and [c[0] for c in daemon.calls] == ["stop", "launch"]
 
@@ -226,3 +227,68 @@ def test_clabe_run_exits_with_the_daemon_s_run_or_runs_here(monkeypatch):
     monkeypatch.setattr(cli._RunCli, "_run", lambda self: ran.append("ran"))
     cli._RunCli.model_construct(single_session=False).cli_cmd()
     assert ran == ["contained", "ran"]
+
+
+def test_resume_is_not_offered_again_once_it_failed(capsys):
+    assert _handoff.ask(_run(), read_key=iter("rq").__next__, resume=False) == "quit"  # R does nothing
+    assert "[R] Resume" not in capsys.readouterr().out
+
+
+def test_a_run_that_cannot_be_resumed_never_runs_here_as_well(tmp_path, monkeypatch):
+    """The going run holds the rig: a failed resume offers to abort it, never starts a second run beside it."""
+    daemon = _Daemon(tmp_path, current=_run(from_rig=True, terminal=True))
+    answers = iter(["resume", "quit"])
+    offered = []
+
+    def ask(run, **kwargs):
+        offered.append(kwargs.get("resume", True))
+        return next(answers)
+
+    def broken(_daemon):
+        raise DaemonRefused(409, "The run's terminal UI is starting.")
+
+    monkeypatch.setattr(_handoff, "ask", ask)
+    monkeypatch.setattr("clabe.daemon._viewer.view", broken)
+    assert _handoff._hand_off(daemon, _cli(experiment_path=daemon.root / "main.py")) == 0
+    assert offered == [True, False] and daemon.calls == []
+
+
+def test_a_failed_resume_can_abort_the_going_run_and_start_a_new_one(tmp_path, monkeypatch):
+    daemon = _Daemon(tmp_path, current=_run(from_rig=True, terminal=True))
+    answers = iter(["resume", "abort"])
+    shown = []
+
+    def view(_daemon):
+        if not shown:
+            shown.append("failed")
+            raise OSError("connection refused")
+        shown.append("new run")
+        return 0
+
+    monkeypatch.setattr(_handoff, "ask", lambda run, **_: next(answers))
+    monkeypatch.setattr("clabe.daemon._viewer.view", view)
+    assert _handoff._hand_off(daemon, _cli(experiment_path=daemon.root / "main.py")) == 0
+    assert [c[0] for c in daemon.calls] == ["stop", "launch"] and shown == ["failed", "new run"]
+
+
+def test_a_launched_run_that_cannot_be_shown_is_not_run_here_too(tmp_path, monkeypatch, capsys):
+    daemon = _Daemon(tmp_path)
+
+    def broken(_daemon):
+        raise httpx.ConnectError("refused")
+
+    monkeypatch.setattr("clabe.daemon._viewer.view", broken)
+    assert _handoff._hand_off(daemon, _cli(experiment_path=daemon.root / "main.py")) == 1  # not None: not here
+    assert "could not be shown here" in capsys.readouterr().out
+
+
+def test_a_going_run_that_cannot_be_stopped_is_left_alone(tmp_path, viewed, monkeypatch):
+    daemon = _Daemon(tmp_path, current=_run(from_rig=True, terminal=True))
+
+    def stop(*, wait):
+        raise httpx.ReadTimeout("timed out")
+
+    daemon.stop = stop
+    monkeypatch.setattr(_handoff, "ask", lambda run, **_: "abort")
+    assert _handoff._hand_off(daemon, _cli(experiment_path=daemon.root / "main.py")) == 1
+    assert daemon.calls == [] and viewed == []

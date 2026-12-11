@@ -111,7 +111,9 @@ class DaemonSettings(EnvSettings):
         default=None, description="Worker role: where transferred files go; defaults to a temporary directory"
     )
     runs_directory: Path | None = Field(
-        default=None, description="Where launched runs' output is logged; defaults to a temporary directory"
+        default=None,
+        description="Where launched runs' output, records and terminal addresses are kept (30 days); defaults to "
+        "%LOCALAPPDATA%\\clabe\\runs",
     )
     reports_directory: Path | None = Field(
         default=None,
