@@ -25,7 +25,18 @@
 }
 else
 {
-<LiveSessions Rigs="Rigs" Compact="true" />
+@if (_query.Rig is not null || _query.Experiment is not null || _query.Subject is not null)
+{
+    <div class="filtered" role="status">
+        <HubIcon Name="filter" Size="14" />
+        <span>Sessions of</span>
+        @if (_query.Rig is { } filteredRig) { <strong class="mono">@RigNames.Of(filteredRig)</strong> }
+        @if (_query.Experiment is { } filteredExperiment) { <strong>@filteredExperiment</strong> }
+        @if (_query.Subject is { } filteredSubject) { <span>subject</span><strong class="mono">@filteredSubject</strong> }
+        <button type="button" class="ghost sm" @onclick="ClearFilters">Show all sessions</button>
+    </div>
+}
+<LiveSessions Rigs="Rigs" Compact="true" Rig="@_query.Rig" />
 
 <div class="browser">
     <div class="toolbar">
@@ -35,14 +46,14 @@ else
             <option value="">All rigs</option>
             @foreach (var rig in RigIds())
             {
-                <option value="@rig">@RigNames.Of(rig)</option>
+                <option value="@rig" selected="@string.Equals(rig, _query.Rig, StringComparison.OrdinalIgnoreCase)">@RigNames.Of(rig)</option>
             }
         </select>
         <select class="filter" aria-label="Experiment" value="@(_query.Experiment ?? "")" @onchange="e => Filter(experiment: e.Value?.ToString())">
             <option value="">All experiments</option>
             @foreach (var experiment in _experiments.Order())
             {
-                <option value="@experiment">@experiment</option>
+                <option value="@experiment" selected="@(experiment == _query.Experiment)">@experiment</option>
             }
         </select>
         <select class="filter" aria-label="Status" value="@(_query.Status ?? "")" @onchange="e => Filter(status: e.Value?.ToString())">
@@ -356,7 +367,7 @@ else
     }
 
     private IEnumerable<string> RigIds() =>
-        (Rigs ?? []).Select(r => r.Id).Concat(_rigsSeen).Distinct().Order(StringComparer.OrdinalIgnoreCase);
+        (Rigs ?? []).Select(r => r.Id).Concat(_rigsSeen).Concat(_query.Rig is { } shown ? [shown] : []).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase);
 
     private static string Limits(SessionUsage usage)
     {

@@ -127,3 +127,14 @@
 }
 .cell-link.rig:hover:not(:disabled) { border-color: var(--accent); background: var(--accent-soft); text-decoration: none; }
 .sessions-tab > .browser { height: auto; flex: 1 0 auto; min-height: 620px; }
+
+/* a link (Needs a look, a rig card) opened the tab filtered: say so above everything */
+.filtered {
+    display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap;
+    padding: var(--s2) var(--s3); border-radius: var(--radius);
+    background: var(--accent-soft, var(--surface-2)); border: 1px solid var(--border);
+    font-size: var(--text-sm); color: var(--text-2);
+}
+.filtered strong { color: var(--text); }
+.filtered .mono { font-family: var(--mono); }
+.filtered button { margin-left: auto; }

@@ -5,7 +5,7 @@
 .day { min-width: 180px; text-align: center; font-weight: 600; }
 .legend { display: flex; gap: var(--s3); flex-wrap: wrap; color: var(--text-2); }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
-.sw { display: inline-block; width: 14px; height: 10px; border-radius: 3px; border: 1px solid transparent; }
+.sw { display: inline-block; width: 14px; height: 10px; border-radius: 3px; }
 
 .day-summary {
     display: flex; gap: var(--s4); flex-wrap: wrap; padding: var(--s2) var(--s3);
@@ -43,27 +43,54 @@
     font-family: var(--mono); font-size: var(--text-xs); color: var(--text); font-weight: 500;
 }
 .g-row .g-track { position: relative; margin-right: var(--s5); }
-.grid-line { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--border); opacity: .6; }
-.now-line { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--accent); z-index: 1; }
+.grid-line { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--border); opacity: .5; }
+.now-line { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1.5px dashed var(--text-2); z-index: 1; }
+
+/* How a session ended, as a solid fill: green, red and blue are spread in lightness so they stay apart for colour-blind
+   readers (checked for deutan, protan and tritan), gray is "not known". Each has its label ink. */
+.timeline-view {
+    --tl-ok: #47b386; --tl-ok-ink: #0b1f17;
+    --tl-bad: #b02e36; --tl-bad-ink: #ffffff;
+    --tl-run: #3474d4; --tl-run-ink: #ffffff;
+    --tl-unknown: #6b7280; --tl-unknown-ink: #ffffff;
+    --tl-wait: #e9a23b;
+    --tl-hatch: rgb(0 0 0 / 0.30);
+}
+:root[data-theme="dark"] .timeline-view {
+    --tl-ok: #48b384; --tl-ok-ink: #0b1f17;
+    --tl-bad: #cf3e46; --tl-bad-ink: #ffffff;
+    --tl-run: #4a8bea; --tl-run-ink: #0b1220;
+    --tl-unknown: #5b6270; --tl-unknown-ink: #ffffff;
+    --tl-wait: #f0b04f;
+    --tl-hatch: rgb(0 0 0 / 0.45);
+}
 
 .bar {
-    position: absolute; top: 8px; height: 24px; min-width: 4px; padding: 0; overflow: hidden;
-    border: 1px solid transparent; border-radius: 5px; cursor: pointer; display: block; text-align: left;
+    position: absolute; top: 9px; height: 22px; min-width: 4px; padding: 0; overflow: hidden;
+    border: 0; border-radius: 4px; cursor: pointer; display: block; text-align: left;
+    box-shadow: 0 0 0 1px var(--surface);  /* a 1px gap between bars that touch */
 }
-.bar:hover { filter: brightness(0.95); box-shadow: 0 0 0 2px var(--focus); z-index: 1; }
+.bar:hover { outline: 2px solid var(--text); outline-offset: 1px; z-index: 1; }
+.bar:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .bar-text {
-    position: relative; z-index: 1; display: block; padding: 0 6px; line-height: 22px;
+    position: relative; z-index: 1; display: block; padding: 0 7px; line-height: 22px;
     font-size: var(--text-xs); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.seg { position: absolute; top: 0; bottom: 0; }
+.seg { position: absolute; }
 
-.completed, .sw.completed { background: color-mix(in srgb, var(--ok) 22%, var(--surface)); border-color: color-mix(in srgb, var(--ok) 45%, transparent); color: var(--ok); }
-.failed, .sw.failed { background: color-mix(in srgb, var(--err) 20%, var(--surface)); border-color: color-mix(in srgb, var(--err) 50%, transparent); color: var(--err); }
-.ended, .sw.ended { background: var(--surface-2); border-color: var(--border-strong); color: var(--text-2); }
-.running, .sw.running { background: color-mix(in srgb, var(--info) 20%, var(--surface)); border-color: color-mix(in srgb, var(--info) 50%, transparent); color: var(--info); }
-.bar.running.live { border-right: 2px solid var(--info); }
-.bar.running.stale { border-style: dashed; }
-.seg.waiting, .sw.waiting { background: color-mix(in srgb, var(--warn) 55%, transparent); }
-.seg.offline, .sw.offline {
-    background: repeating-linear-gradient(135deg, var(--text-3) 0 3px, transparent 3px 7px); opacity: .55;
-}
+.completed { background: var(--tl-ok); color: var(--tl-ok-ink); }
+.failed { background: var(--tl-bad); color: var(--tl-bad-ink); }
+.ended { background: var(--tl-unknown); color: var(--tl-unknown-ink); }
+.running { background: var(--tl-run); color: var(--tl-run-ink); }
+.bar.running.stale { opacity: .55; }
+/* waiting on a prompt: a band under the bar's label; offline: the stretch is hatched */
+.seg.waiting { bottom: 0; height: 5px; background: var(--tl-wait); }
+.seg.offline { top: 0; bottom: 0; background: repeating-linear-gradient(135deg, var(--tl-hatch) 0 3px, transparent 3px 7px); }
+
+.sw { border: 0; }
+.sw.completed { background: var(--tl-ok); }
+.sw.failed { background: var(--tl-bad); }
+.sw.ended { background: var(--tl-unknown); }
+.sw.running { background: var(--tl-run); }
+.sw.waiting { height: 5px; background: var(--tl-wait); }
+.sw.offline { background: repeating-linear-gradient(135deg, var(--text-3) 0 2px, transparent 2px 5px); box-shadow: inset 0 0 0 1px var(--border-strong); }

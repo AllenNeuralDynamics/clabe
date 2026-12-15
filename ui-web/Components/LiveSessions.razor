@@ -116,12 +116,15 @@
     [Parameter] public List<RigStatus>? Rigs { get; set; }
     /// <summary>Above the session history: a heading instead of the search, nothing when no session runs.</summary>
     [Parameter] public bool Compact { get; set; }
+    /// <summary>Only this rig's session, when set (the sessions table filters on it).</summary>
+    [Parameter] public string? Rig { get; set; }
 
     private string _q = "";
 
     /// <summary>The rigs running a session, the longest-running first.</summary>
     public List<(RigStatus Rig, HubSession Session)> Live =>
-        (Rigs ?? []).Where(r => r.Reachable && r.Session is not null)
+        (Rigs ?? []).Where(r => r.Reachable && r.Session is not null
+                                && (Rig is null || string.Equals(r.Id, Rig, StringComparison.OrdinalIgnoreCase)))
             .Select(r => (r, r.Session!))
             .OrderBy(x => x.Item2.StartedAt ?? DateTimeOffset.MaxValue)
             .ToList();
