@@ -10,7 +10,7 @@ class MemoryStore(StoreBase):
     """
     A store holding records in memory, for tests and for assembling records in-process.
 
-    Writes append, as Dataverse does, so several records of one kind can be
+    Writes append, as the curriculum API does, so several records of one kind can be
     offered as candidates. A record is visible to a read whose scope agrees with
     every narrowing the record was written under, so a record written unscoped
     is library-wide.
