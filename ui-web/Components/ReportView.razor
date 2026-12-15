@@ -62,7 +62,7 @@
         @if (_facts.Known)
         {
             <dl class="facts">
-                <div><dt>Rig</dt><dd><span class="rig">@(_facts.Rig ?? "—")</span></dd></div>
+                <div><dt>Rig</dt><dd><span class="rig" title="@_facts.Rig">@(_facts.Rig is { } factRig ? RigNames.Of(factRig) : "—")</span></dd></div>
                 <div><dt>Hostname</dt><dd>@Or(_facts.Hostname)</dd></div>
                 <div class="wide"><dt>Session</dt><dd class="mono">@Or(_facts.Session)</dd></div>
                 <div><dt>Subject</dt><dd>@Or(_facts.Subject)</dd></div>
@@ -96,7 +96,7 @@
 @if (_confirm && Report is not null)
 {
     <ReportConfirm Title="Delete this report?" Danger="true" ConfirmText="Delete"
-                   Message="@($"The report from {Report.RigId} and its files are deleted from the hub. This cannot be undone.")"
+                   Message="@($"The report from {RigNames.Of(Report.RigId)} and its files are deleted from the hub. This cannot be undone.")"
                    OnConfirm="Delete" OnCancel="() => _confirm = false" />
 }
 
@@ -192,7 +192,7 @@
     }
 
     private string SessionLink(string runId) =>
-        Navigation.GetUriWithQueryParameters(new Dictionary<string, object?> { ["tab"] = "history", ["session"] = runId, ["report"] = null });
+        Navigation.GetUriWithQueryParameters(new Dictionary<string, object?> { ["tab"] = "sessions", ["session"] = runId, ["report"] = null });
 
     private static string Or(string? value) => string.IsNullOrWhiteSpace(value) ? "—" : value;
 

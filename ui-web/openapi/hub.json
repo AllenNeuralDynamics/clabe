@@ -1,6 +1,55 @@
 {
   "components": {
     "schemas": {
+      "ActivitySegment": {
+        "description": "A stretch of a session in one state, as the hub saw it.",
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "end": {
+            "format": "date-time",
+            "title": "End",
+            "type": "string"
+          },
+          "start": {
+            "format": "date-time",
+            "title": "Start",
+            "type": "string"
+          },
+          "state": {
+            "description": "running, waiting, closing, closed or offline",
+            "title": "State",
+            "type": "string"
+          },
+          "step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step"
+          }
+        },
+        "required": [
+          "state",
+          "start",
+          "end"
+        ],
+        "title": "ActivitySegment",
+        "type": "object"
+      },
       "DeleteBody": {
         "description": "Reports to delete.",
         "properties": {
@@ -290,6 +339,122 @@
           "files"
         ],
         "title": "InspectResult",
+        "type": "object"
+      },
+      "ProblemGroup": {
+        "description": "Sessions that did not go well on one rig, in one experiment, stopped at one step.",
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "experiment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Experiment"
+          },
+          "last_seen_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen At"
+          },
+          "reasons": {
+            "description": "Why they ended, when known (distinct, latest first)",
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
+          },
+          "rig_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rig Id"
+          },
+          "run_ids": {
+            "description": "Their run ids, latest first (at most 20)",
+            "items": {
+              "type": "string"
+            },
+            "title": "Run Ids",
+            "type": "array"
+          },
+          "statuses": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "How many ended each way",
+            "title": "Statuses",
+            "type": "object"
+          },
+          "step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step"
+          }
+        },
+        "required": [
+          "count",
+          "statuses",
+          "run_ids"
+        ],
+        "title": "ProblemGroup",
+        "type": "object"
+      },
+      "Problems": {
+        "description": "What went wrong since a moment: grouped where it repeats, and the rigs whose latest sessions all failed.",
+        "properties": {
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/ProblemGroup"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "since": {
+            "format": "date-time",
+            "title": "Since",
+            "type": "string"
+          },
+          "streaks": {
+            "items": {
+              "$ref": "#/components/schemas/RigStreak"
+            },
+            "title": "Streaks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "since",
+          "groups",
+          "streaks"
+        ],
+        "title": "Problems",
         "type": "object"
       },
       "ReportInfo": {
@@ -867,6 +1032,118 @@
         "title": "RigStatus",
         "type": "object"
       },
+      "RigStreak": {
+        "description": "A rig whose latest sessions all went wrong.",
+        "properties": {
+          "in_a_row": {
+            "description": "How many of its latest sessions did not complete, one after the other",
+            "title": "In A Row",
+            "type": "integer"
+          },
+          "last_completed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When its last completed session was last seen",
+            "title": "Last Completed At"
+          },
+          "rig_id": {
+            "title": "Rig Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rig_id",
+          "in_a_row",
+          "last_completed_at"
+        ],
+        "title": "RigStreak",
+        "type": "object"
+      },
+      "SessionActivity": {
+        "description": "A session laid out in time: when it started and stopped, and the stretches it spent in each state.",
+        "properties": {
+          "end": {
+            "description": "When it finished, else when the hub last saw it",
+            "format": "date-time",
+            "title": "End",
+            "type": "string"
+          },
+          "experiment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Experiment"
+          },
+          "live": {
+            "description": "Still running: seen in the last minute",
+            "title": "Live",
+            "type": "boolean"
+          },
+          "rig_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rig Id"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "segments": {
+            "items": {
+              "$ref": "#/components/schemas/ActivitySegment"
+            },
+            "title": "Segments",
+            "type": "array"
+          },
+          "start": {
+            "format": "date-time",
+            "title": "Start",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subject"
+          }
+        },
+        "required": [
+          "run_id",
+          "status",
+          "start",
+          "end",
+          "live"
+        ],
+        "title": "SessionActivity",
+        "type": "object"
+      },
       "SessionDeleteBody": {
         "description": "Sessions to delete.",
         "properties": {
@@ -1334,6 +1611,14 @@
       "SessionPage": {
         "description": "A page of sessions, and how many match in all.",
         "properties": {
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "How many match every filter but the status, by status",
+            "title": "Counts",
+            "type": "object"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/StoredSession"
@@ -3320,6 +3605,72 @@
         "summary": "Sessions"
       }
     },
+    "/api/hub/sessions/activity": {
+      "get": {
+        "description": "The sessions that went on in a window, by rig: when each started and stopped, and the stretches it spent\nrunning, waiting on a prompt, closing or offline (for a timeline of the fleet).",
+        "operationId": "activity_api_hub_sessions_activity_get",
+        "parameters": [
+          {
+            "description": "From when",
+            "in": "query",
+            "name": "since",
+            "required": true,
+            "schema": {
+              "description": "From when",
+              "format": "date-time",
+              "title": "Since",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Until when (now when omitted)",
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Until when (now when omitted)",
+              "title": "Until"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SessionActivity"
+                  },
+                  "title": "Response Activity Api Hub Sessions Activity Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Activity"
+      }
+    },
     "/api/hub/sessions/delete": {
       "post": {
         "description": "Deletes several sessions; unknown ids are skipped.",
@@ -3357,6 +3708,56 @@
           }
         },
         "summary": "Delete Many"
+      }
+    },
+    "/api/hub/sessions/problems": {
+      "get": {
+        "description": "The sessions that did not complete, grouped by rig, experiment and the step they stopped at (where it\nrepeats shows first), and the rigs whose latest sessions all did not complete.",
+        "operationId": "problems_api_hub_sessions_problems_get",
+        "parameters": [
+          {
+            "description": "From when (a week ago when omitted)",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "From when (a week ago when omitted)",
+              "title": "Since"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problems"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Problems"
       }
     },
     "/api/hub/sessions/usage": {

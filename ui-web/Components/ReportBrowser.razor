@@ -1,5 +1,6 @@
-@* The hub's Reports tab: the collected issue reports as a table (search, filters, sort, pages, triage status,
-   delete one or many), a report's view, and "Open an export…" to look at a zip without storing it. *@
+@* The hub's Reports tab: the collected issue reports to triage, as a table that opens on the new ones (search,
+   filters, sort, pages, triage status, delete one or many), a report's view, and "Open an export…" to look at a zip
+   without storing it. *@
 @inject HubApi Hub
 @inject IJSRuntime JS
 @inject NavigationManager Navigation
@@ -10,6 +11,13 @@
     <ReportView Report="_open" Inspected="_inspected" OnBack="CloseView" OnChanged="Changed" OnDeleted="Deleted" />
 }
 <div class="browser" hidden="@(_open is not null || _inspected is not null)">
+    <div class="views" role="tablist" aria-label="Reports by triage status">
+        @foreach (var (status, label) in Triage)
+        {
+            var on = (_query.Status ?? "") == status;
+            <button type="button" role="tab" aria-selected="@on" class="view @(on ? "on" : "")" @onclick="() => Filter(status: status)">@label</button>
+        }
+    </div>
     <div class="toolbar">
         <ReportSearchBox Value="@_query.Q" ValueChanged="Search" Placeholder="Search reports…" Wide="true"
                          Count="@(_page is null || string.IsNullOrEmpty(_query.Q) ? null : (int)_page.Total)" Unit="reports" @ref="_search" />
@@ -17,7 +25,7 @@
             <option value="">All rigs</option>
             @foreach (var rig in RigIds())
             {
-                <option value="@rig">@rig</option>
+                <option value="@rig">@RigNames.Of(rig)</option>
             }
         </select>
         <select class="filter" aria-label="Experiment" value="@(_query.Experiment ?? "")" @onchange="e => Filter(experiment: e.Value?.ToString())">
@@ -26,12 +34,6 @@
             {
                 <option value="@experiment">@experiment</option>
             }
-        </select>
-        <select class="filter" aria-label="Status" value="@(_query.Status ?? "")" @onchange="e => Filter(status: e.Value?.ToString())">
-            <option value="">Any status</option>
-            <option value="new">New</option>
-            <option value="looking">Looking</option>
-            <option value="closed">Closed</option>
         </select>
         <span class="grow"></span>
         @if (_selected.Count > 0)
@@ -72,7 +74,13 @@
         {
             <div class="state empty">
                 <div class="empty-icon"><HubIcon Name="inbox" Size="22" /></div>
-                @if (Filtered)
+                @if (_query.Status == "new" && !Filtered)
+                {
+                    <h3>Nothing new to triage</h3>
+                    <p class="muted">Every report has been looked at. New ones land here as the hub collects them from the rigs.</p>
+                    <button type="button" class="sm" @onclick='() => Filter(status: "")'>Show every report</button>
+                }
+                else if (Filtered)
                 {
                     <h3>No report matches</h3>
                     <p class="muted">Try other words or filters.</p>
@@ -115,12 +123,12 @@
                             var id = report.ReportId;
                             var selected = _selected.Contains(id);
                             <tr class="@(selected ? "selected" : "") @(report.Status == "closed" ? "closed" : "")" @key="id"
-                                tabindex="0" @onclick="() => Open(report)" @onkeydown="e => OnRowKey(e, report)" aria-label="Open the report from @report.RigId, @ReportTime.Ago(report.CreatedAt)">
+                                tabindex="0" @onclick="() => Open(report)" @onkeydown="e => OnRowKey(e, report)" aria-label="Open the report from @RigNames.Of(report.RigId), @ReportTime.Ago(report.CreatedAt)">
                                 <td class="c-check" @onclick:stopPropagation="true">
                                     <input type="checkbox" aria-label="Select" checked="@selected" @onchange="e => Select(id, e.Value is true)" />
                                 </td>
                                 <td class="c-when" title="@ReportTime.Exact(report.CreatedAt)">@ReportTime.Ago(report.CreatedAt)</td>
-                                <td class="c-rig"><span class="rig">@report.RigId</span></td>
+                                <td class="c-rig"><span class="rig" title="@report.RigId">@RigNames.Of(report.RigId)</span></td>
                                 <td class="c-notes truncate" title="@report.Comment">@report.Comment</td>
                                 <td class="c-status" @onclick:stopPropagation="true">
                                     <ReportStatusSelect Report="report" OnChanged="Changed" OnError="e => _error = e" />
@@ -139,7 +147,7 @@
                                 </td>
                                 <td class="c-host truncate" title="@report.Hostname">@report.Hostname</td>
                                 <td class="c-ver mono">@report.ClabeVersion</td>
-                                <td class="c-from">@report.ReportedFrom</td>
+                                <td class="c-from" title="@report.ReportedFrom">@report.ReportedFrom</td>
                                 <td class="c-act" @onclick:stopPropagation="true">
                                     <button type="button" class="ghost icon sm row-delete" aria-label="Delete this report" title="Delete"
                                             @onclick="() => { _deleteOne = report; _confirm = Confirmation.One; }">
@@ -175,7 +183,7 @@
 @if (_confirm == Confirmation.One && _deleteOne is { } doomed)
 {
     <ReportConfirm Title="Delete this report?" Danger="true" ConfirmText="Delete"
-                   Message="@($"The report from {doomed.RigId} ({ReportTime.Ago(doomed.CreatedAt)}) and its files are deleted from the hub. This cannot be undone.")"
+                   Message="@($"The report from {RigNames.Of(doomed.RigId)} ({ReportTime.Ago(doomed.CreatedAt)}) and its files are deleted from the hub. This cannot be undone.")"
                    OnConfirm="DeleteOne" OnCancel="() => _confirm = Confirmation.None" />
 }
 else if (_confirm == Confirmation.Bulk)
@@ -226,7 +234,10 @@ else if (_confirm == Confirmation.Bulk)
         new("From", "reported_from", "c-from"),
     ];
 
-    private ReportQuery _query = new();
+    private ReportQuery _query = new() { Status = "new" };  // an inbox: what nobody has looked at yet
+
+    private static readonly (string Status, string Label)[] Triage =
+        [("new", "New"), ("looking", "Looking"), ("closed", "Closed"), ("", "All")];
     private ReportPage? _page;
     private readonly HashSet<string> _selected = [];
     private readonly HashSet<string> _experiments = [];
@@ -244,11 +255,12 @@ else if (_confirm == Confirmation.Bulk)
     private Timer? _timer;
     private int _version;
 
-    private bool Filtered => !string.IsNullOrEmpty(_query.Q) || _query.Rig is not null || _query.Experiment is not null || _query.Status is not null;
+    private bool Filtered => !string.IsNullOrEmpty(_query.Q) || _query.Rig is not null || _query.Experiment is not null;
     private bool AllSelected => _page is { Items.Count: > 0 } && _page.Items.All(r => _selected.Contains(r.ReportId));
 
     protected override async Task OnInitializedAsync()
     {
+        RigNames.Changed += OnNames;
         // a shared link: ?tab=reports&report=<id> opens that report
         var linked = System.Web.HttpUtility.ParseQueryString(new Uri(Navigation.Uri).Query)["report"];
         if (!string.IsNullOrEmpty(linked))
@@ -358,7 +370,7 @@ else if (_confirm == Confirmation.Bulk)
 
     private async Task ClearFilters()
     {
-        _query = new ReportQuery { Sort = _query.Sort, Descending = _query.Descending, Limit = _query.Limit };
+        _query = new ReportQuery { Status = _query.Status, Sort = _query.Sort, Descending = _query.Descending, Limit = _query.Limit };
         await Load();
     }
 
@@ -535,8 +547,11 @@ else if (_confirm == Confirmation.Bulk)
     private static string Repository(StoredReport report) =>
         report.Commit is { Length: > 0 } commit ? $"{report.Repository} @ {commit}" : report.Repository ?? "";
 
+    private void OnNames() => _ = InvokeAsync(StateHasChanged);
+
     public async ValueTask DisposeAsync()
     {
+        RigNames.Changed -= OnNames;
         _timer?.Dispose();
         if (_module is not null)
         {

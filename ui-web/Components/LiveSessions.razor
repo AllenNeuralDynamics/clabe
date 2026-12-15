@@ -1,16 +1,33 @@
-@* The hub's Live sessions tab: the session each rig is running now (from the rig statuses the hub polls; nothing is
-   stored), filled in as it goes: subject, experimenter, session id once registered, progress. A row opens the run. *@
+@* The sessions the rigs are running now (from the rig statuses the hub polls; nothing is stored), filled in as they
+   go: subject, experimenter, session id once registered, progress. A row opens the run. At the top of the Sessions tab
+   (Compact: a heading instead of its search, and nothing at all when no session runs). *@
 @using HubSession = Clabe.Web.Api.Hub.SessionInfo
 @inject HubApi Hub
 @inject NavigationManager Nav
 
-<div class="browser">
+@if (Compact && Live.Count == 0)
+{
+    return;
+}
+<div class="browser @(Compact ? "compact" : "")">
+    @if (Compact)
+    {
+        <div class="live-head">
+            <span class="live-dot" aria-hidden="true"></span>
+            <h2>Live now</h2>
+            <span class="chip running">@Live.Count</span>
+            <span class="subtle small">refreshed every 2 s · a row opens the run</span>
+        </div>
+    }
+    else
+    {
     <div class="toolbar">
         <ReportSearchBox Value="@_q" ValueChanged="q => _q = q" Placeholder="Search live sessions…" Wide="true"
                          Count="@(string.IsNullOrEmpty(_q) ? null : Shown.Count)" Unit="sessions" />
         <span class="grow"></span>
         <span class="subtle small">refreshed every 2 s</span>
     </div>
+    }
 
     <div class="reports-card">
         @if (Rigs is null)
@@ -97,6 +114,8 @@
 @code {
     /// <summary>The fleet's rigs, as last polled (each running one carries its session).</summary>
     [Parameter] public List<RigStatus>? Rigs { get; set; }
+    /// <summary>Above the session history: a heading instead of the search, nothing when no session runs.</summary>
+    [Parameter] public bool Compact { get; set; }
 
     private string _q = "";
 

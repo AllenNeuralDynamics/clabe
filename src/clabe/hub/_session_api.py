@@ -15,7 +15,15 @@ from ..daemon._sessions import RUN_ID_PATTERN
 from ._fleet import Fleet
 from ._report_api import DeleteResult, _file_text
 from ._reports import ZipEntry, zip_entries
-from ._sessions import SessionDetail, SessionPage, SessionSort, SessionStore, StoredSession
+from ._sessions import (
+    Problems,
+    SessionActivity,
+    SessionDetail,
+    SessionPage,
+    SessionSort,
+    SessionStore,
+    StoredSession,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -105,6 +113,8 @@ def session_routes(api: APIRouter, fleet: Fleet) -> None:
             max_bytes=int(gb * 1024**3) if gb is not None else None,
         )
 
+    _insight_routes(api, store)
+
     @api.get("/sessions/{run_id}", response_model=SessionDetail)
     def session(run_id: _RunId) -> SessionDetail:
         """One session, with what the hub saw of it (its timeline)."""
@@ -149,3 +159,27 @@ def _archive_routes(api: APIRouter, store: Callable[[], SessionStore], archive: 
     def file(run_id: _RunId, path: str) -> PlainTextResponse:
         """A file of a session's archive, as text; 413 beyond 20 MB."""
         return _file_text(archive(run_id), path)
+
+
+def _insight_routes(api: APIRouter, store: Callable[[], SessionStore]) -> None:
+    """The routes looking across sessions: the fleet's activity in time, and what went wrong."""
+
+    @api.get("/sessions/activity", response_model=list[SessionActivity])
+    def activity(
+        since: Annotated[datetime.datetime, Query(description="From when")],
+        until: Annotated[datetime.datetime | None, Query(description="Until when (now when omitted)")] = None,
+    ) -> list[SessionActivity]:
+        """The sessions that went on in a window, by rig: when each started and stopped, and the stretches it spent
+        running, waiting on a prompt, closing or offline (for a timeline of the fleet)."""
+        end = until or datetime.datetime.now(datetime.UTC)
+        if end - since > datetime.timedelta(days=31):
+            raise HTTPException(status_code=422, detail="Ask for at most 31 days at a time.")
+        return store().activity(since, end)
+
+    @api.get("/sessions/problems", response_model=Problems)
+    def problems(
+        since: Annotated[datetime.datetime | None, Query(description="From when (a week ago when omitted)")] = None,
+    ) -> Problems:
+        """The sessions that did not complete, grouped by rig, experiment and the step they stopped at (where it
+        repeats shows first), and the rigs whose latest sessions all did not complete."""
+        return store().problems(since or datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=7))

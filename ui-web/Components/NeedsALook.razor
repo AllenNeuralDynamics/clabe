@@ -1,0 +1,170 @@
+@* The hub's Needs a look tab: what did not complete lately, grouped where it repeats (by rig, experiment and the step
+   it stopped at), and the rigs whose latest sessions all did not complete. Each leads to its sessions. *@
+@inject HubApi Hub
+@inject NavigationManager Navigation
+@implements IDisposable
+
+<div class="needs-look">
+    <div class="toolbar">
+        <div class="views" role="radiogroup" aria-label="Since">
+            @foreach (var (days, label) in Ranges)
+            {
+                var on = _days == days;
+                <button type="button" role="radio" aria-checked="@on" class="view @(on ? "on" : "")" @onclick="() => SetDays(days)">@label</button>
+            }
+        </div>
+        <label class="check small">
+            <input type="checkbox" checked="@_once" @onchange="e => _once = e.Value is true" />
+            Also what happened once
+        </label>
+        <span class="grow"></span>
+        <button type="button" class="ghost icon sm" aria-label="Refresh" title="Refresh" @onclick="Load"><HubIcon Name="refresh" Size="15" /></button>
+    </div>
+
+    @if (_problems is null)
+    {
+        <div class="card state subtle">
+            @if (_error is not null)
+            {
+                <span>@_error</span> <button type="button" class="sm" @onclick="Load">Try again</button>
+            }
+            else
+            {
+                <span class="spinner"></span> <span>Looking at the sessions…</span>
+            }
+        </div>
+    }
+    else if (_problems.Streaks.Count == 0 && Groups.Count == 0)
+    {
+        <div class="card state empty">
+            <div class="ok-icon"><HubIcon Name="check" Size="22" /></div>
+            <h3>Nothing to look at</h3>
+            <p class="muted">No session failed @(_once ? "" : "twice the same way ")@RangeText. Repeated failures, and rigs whose latest sessions all failed, show here.</p>
+        </div>
+    }
+    else
+    {
+        @if (_problems.Streaks.Count > 0)
+        {
+            <section aria-labelledby="streaks-title">
+                <h2 id="streaks-title">Rigs failing in a row</h2>
+                <div class="list card">
+                    @foreach (var streak in _problems.Streaks)
+                    {
+                        <div class="item" @key="streak.RigId">
+                            <span class="count bad">@streak.InARow</span>
+                            <div class="what">
+                                <div class="title"><span class="rig" title="@streak.RigId">@RigNames.Of(streak.RigId)</span> its last @streak.InARow sessions did not complete</div>
+                                <div class="subtle small">@(streak.LastCompletedAt is { } done ? $"Last completed session {ReportTime.Ago(done)}" : "No completed session on record")</div>
+                            </div>
+                            <button type="button" class="sm" @onclick="() => Sessions(streak.RigId, null)">Sessions <HubIcon Name="right" Size="13" /></button>
+                        </div>
+                    }
+                </div>
+            </section>
+        }
+        @if (Groups.Count > 0)
+        {
+            <section aria-labelledby="groups-title">
+                <h2 id="groups-title">@(_once ? "Did not complete" : "Failed more than once") <span class="subtle small">@RangeText, by rig, experiment and the step it stopped at</span></h2>
+                <div class="list card">
+                    @foreach (var group in Groups)
+                    {
+                        <div class="item" @key="@($"{group.RigId}/{group.Experiment}/{group.Step}")">
+                            <span class="count @(group.Count > 1 ? "bad" : "")">@group.Count×</span>
+                            <div class="what">
+                                <div class="title">
+                                    <span class="rig" title="@group.RigId">@RigNames.Of(group.RigId)</span>
+                                    @(group.Experiment ?? "A session") stopped at <strong>@(group.Step ?? "an unknown step")</strong>
+                                </div>
+                                <div class="subtle small">
+                                    @foreach (var (status, n) in Statuses(group))
+                                    {
+                                        <span class="st"><i class="dot @SessionText.StatusClass(status)"></i>@n @status</span>
+                                    }
+                                    @if (group.LastSeenAt is { } seen)
+                                    {
+                                        <span>· last @ReportTime.Ago(seen)</span>
+                                    }
+                                </div>
+                                @if (group.Reasons is { Count: > 0 } reasons)
+                                {
+                                    <div class="reason" title="@string.Join("\n", reasons)">@reasons[0]</div>
+                                }
+                            </div>
+                            <div class="actions">
+                                <button type="button" class="ghost sm" @onclick="() => OpenSession(group.RunIds[0])">Latest</button>
+                                <button type="button" class="sm" @onclick="() => Sessions(group.RigId, group.Experiment)">Sessions <HubIcon Name="right" Size="13" /></button>
+                            </div>
+                        </div>
+                    }
+                </div>
+            </section>
+        }
+    }
+</div>
+
+@code {
+    private static readonly (int Days, string Label)[] Ranges = [(1, "Today"), (7, "7 days"), (30, "30 days")];
+
+    private Problems? _problems;
+    private string? _error;
+    private int _days = 7;
+    private bool _once;
+    private Timer? _timer;
+
+    private string RangeText => _days == 1 ? "in the last 24 hours" : $"in the last {_days} days";
+
+    private List<ProblemGroup> Groups => (_problems?.Groups ?? []).Where(g => _once || g.Count >= 2).ToList();
+
+    protected override async Task OnInitializedAsync()
+    {
+        RigNames.Changed += OnNames;
+        await Load();
+        _timer = new Timer(_ => InvokeAsync(async () => { await Load(); StateHasChanged(); }), null, 30000, 30000);
+    }
+
+    private async Task SetDays(int days)
+    {
+        _days = days;
+        _problems = null;
+        await Load();
+    }
+
+    private async Task Load()
+    {
+        try
+        {
+            _problems = await Hub.ProblemsAsync(DateTimeOffset.UtcNow.AddDays(-_days));
+            _error = null;
+        }
+        catch (HttpRequestException exc)
+        {
+            _error = exc.StatusCode is null ? "The hub is not answering (stopped?)." : exc.Message;
+        }
+    }
+
+    private static IEnumerable<(string Status, long Count)> Statuses(ProblemGroup group) =>
+        (group.Statuses ?? []).Where(s => s.Value is not null).Select(s => (s.Key, (long)s.Value!)).OrderByDescending(s => s.Item2);
+
+    /// <summary>The Sessions tab, filtered to a rig (and an experiment).</summary>
+    private void Sessions(string? rig, string? experiment) =>
+        Navigation.NavigateTo(Navigation.GetUriWithQueryParameters(new Dictionary<string, object?>
+        {
+            ["tab"] = "sessions", ["rig"] = rig, ["experiment"] = experiment, ["session"] = null, ["view"] = null, ["subject"] = null,
+        }));
+
+    private void OpenSession(string runId) =>
+        Navigation.NavigateTo(Navigation.GetUriWithQueryParameters(new Dictionary<string, object?>
+        {
+            ["tab"] = "sessions", ["session"] = runId, ["rig"] = null, ["experiment"] = null, ["view"] = null, ["subject"] = null,
+        }));
+
+    public void Dispose()
+    {
+        RigNames.Changed -= OnNames;
+        _timer?.Dispose();
+    }
+
+    private void OnNames() => _ = InvokeAsync(StateHasChanged);
+}

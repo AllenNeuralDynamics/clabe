@@ -38,11 +38,11 @@ is in the [hub reference](../reference/hub.md).
 
 - **Moves are confirmed.** A known rig enrolling from another address shows **moved** and is not polled, nor sent
   its token, until someone clicks **Confirm move**. No machine can take over a rig's name.
-- **Tokens.** A rig with a `DAEMON_CLABE_TOKEN` needs it from the hub too: enter it once with **Token** on its card.
-  People then need only the hub's token. Tokens are never shown back.
-- **Remove** a rig with the bin on its card; it comes back if it enrolls again. **Exclude** keeps rigs out by
+- **Tokens.** A rig with a `DAEMON_CLABE_TOKEN` needs it from the hub too: enter it once with **Enter token…** in
+  its card's **⋯** menu. People then need only the hub's token. Tokens are never shown back.
+- **Remove** a rig from its card's **⋯** menu; it comes back if it enrolls again. **Exclude** keeps rigs out by
   pattern (`BEH.*`, `rig-3`), under **Rigs ▸ Excluded**.
-- **Restart** a rig's daemon with the button on its card: through the daemon's API, or, when it does not answer,
+- **Restart** a rig's daemon from its card's **⋯** menu: through the daemon's API, or, when it does not answer,
   over SSH with a rig account typed on the card (used for that connection only, never stored). A run in progress is
   stopped. The hub remembers each rig's SSH host key and refuses a rig that shows another one.
 

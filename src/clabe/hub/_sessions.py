@@ -8,6 +8,7 @@ copied from another hub) ingests them again when it starts (`SessionStore.reinde
 """
 
 import datetime
+import itertools
 import json
 import logging
 import re
@@ -122,6 +123,68 @@ class SessionPage(BaseModel):
 
     total: int
     items: list[StoredSession]
+    counts: dict[str, int] = Field(
+        default_factory=dict, description="How many match every filter but the status, by status"
+    )
+
+
+#: The statuses of a session that did not go well (or whose end the hub could not tell).
+PROBLEM_STATUSES = ("failed", "aborted", "crashed", "stopped", "ended")
+#: The timeline states that last until the next entry (the others mark a moment).
+_SPANS = ("running", "waiting", "closing", "closed", "offline")
+
+
+class ActivitySegment(BaseModel):
+    """A stretch of a session in one state, as the hub saw it."""
+
+    state: str = Field(description="running, waiting, closing, closed or offline")
+    start: datetime.datetime
+    end: datetime.datetime
+    step: str | None = None
+    detail: str | None = None
+
+
+class SessionActivity(BaseModel):
+    """A session laid out in time: when it started and stopped, and the stretches it spent in each state."""
+
+    run_id: str
+    rig_id: str | None = None
+    experiment: str | None = None
+    subject: str | None = None
+    status: str
+    start: datetime.datetime
+    end: datetime.datetime = Field(description="When it finished, else when the hub last saw it")
+    live: bool = Field(description="Still running: seen in the last minute")
+    segments: list[ActivitySegment] = Field(default_factory=list)
+
+
+class ProblemGroup(BaseModel):
+    """Sessions that did not go well on one rig, in one experiment, stopped at one step."""
+
+    rig_id: str | None = None
+    experiment: str | None = None
+    step: str | None = None
+    count: int
+    statuses: dict[str, int] = Field(description="How many ended each way")
+    reasons: list[str] = Field(default_factory=list, description="Why they ended, when known (distinct, latest first)")
+    last_seen_at: datetime.datetime | None = None
+    run_ids: list[str] = Field(description="Their run ids, latest first (at most 20)")
+
+
+class RigStreak(BaseModel):
+    """A rig whose latest sessions all went wrong."""
+
+    rig_id: str
+    in_a_row: int = Field(description="How many of its latest sessions did not complete, one after the other")
+    last_completed_at: datetime.datetime | None = Field(description="When its last completed session was last seen")
+
+
+class Problems(BaseModel):
+    """What went wrong since a moment: grouped where it repeats, and the rigs whose latest sessions all failed."""
+
+    since: datetime.datetime
+    groups: list[ProblemGroup]
+    streaks: list[RigStreak]
 
 
 class SessionDetail(StoredSession):
@@ -480,7 +543,7 @@ class SessionStore:
         """The sessions matching every filter given (``since``/``until`` bound when they were last seen), sorted, a
         page at a time."""
         where, args = [], []
-        for column, value in (("rig_id", rig), ("experiment", experiment), ("subject", subject), ("status", status)):
+        for column, value in (("rig_id", rig), ("experiment", experiment), ("subject", subject)):
             if value is not None:
                 where.append(f"{_quote(column)} = ?")
                 args.append(value)
@@ -494,18 +557,119 @@ class SessionStore:
             pattern = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
             where.append("(" + " OR ".join(f"{_quote(c)} LIKE ? ESCAPE '\\'" for c in _SEARCHED) + ")")
             args += [pattern] * len(_SEARCHED)
+        unfiltered = f" WHERE {' AND '.join(where)}" if where else ""  # but by status: the counts by status
+        unfiltered_args = list(args)
+        if status is not None:
+            where.append("status = ?")
+            args.append(status)
         clause = f" WHERE {' AND '.join(where)}" if where else ""
         if sort not in SessionSort.__args__:  # type: ignore[attr-defined]
             raise ValueError(f"Cannot sort by {sort!r}")
         direction = "ASC" if order == "asc" else "DESC"
         with self._lock:
             total = self._db.execute(f"SELECT COUNT(*) FROM sessions{clause}", args).fetchone()[0]
+            counts = {
+                r[0]: r[1]
+                for r in self._db.execute(
+                    f"SELECT status, COUNT(*) FROM sessions{unfiltered} GROUP BY status", unfiltered_args
+                )
+            }
             rows = self._db.execute(
                 f"SELECT * FROM sessions{clause} ORDER BY {_quote(sort)} {direction}, run_id {direction} "
                 "LIMIT ? OFFSET ?",
                 [*args, limit, offset],
             ).fetchall()
-        return SessionPage(total=total, items=[_session(r) for r in rows])
+        return SessionPage(total=total, items=[_session(r) for r in rows], counts=counts)
+
+    def activity(self, since: datetime.datetime, until: datetime.datetime) -> list[SessionActivity]:
+        """The sessions that went on between ``since`` and ``until``, with the stretches each spent in each state,
+        by rig then start."""
+        start = "COALESCE(started_at, first_seen_at)"
+        end = "COALESCE(finished_at, last_seen_at, first_seen_at)"
+        with self._lock:
+            rows = self._db.execute(
+                f"SELECT run_id, rig_id, experiment, subject, status, {start} AS s, {end} AS e FROM sessions "
+                f"WHERE {start} < ? AND {end} >= ? ORDER BY rig_id, s",
+                (_utc(until), _utc(since)),
+            ).fetchall()
+            ids = [r["run_id"] for r in rows]
+            entries: dict[str, list[sqlite3.Row]] = {i: [] for i in ids}
+            for chunk in (ids[i : i + 500] for i in range(0, len(ids), 500)):
+                marks = ", ".join("?" * len(chunk))
+                for e in self._db.execute(
+                    f"SELECT run_id, ts, state, step, detail FROM session_timeline WHERE run_id IN ({marks}) "
+                    "ORDER BY id",
+                    chunk,
+                ):
+                    entries[e["run_id"]].append(e)
+        recent = _now() - datetime.timedelta(minutes=1)
+        found = []
+        for r in rows:
+            began, ended = _parse(r["s"]), _parse(r["e"])
+            if began is None or ended is None:
+                continue
+            live = r["status"] == "running" and ended >= recent
+            if live:
+                ended = _now()
+            found.append(
+                SessionActivity(
+                    run_id=r["run_id"],
+                    rig_id=r["rig_id"],
+                    experiment=r["experiment"],
+                    subject=r["subject"],
+                    status=r["status"],
+                    start=began,
+                    end=max(began, ended),
+                    live=live,
+                    segments=_segments(entries[r["run_id"]], max(began, ended)),
+                )
+            )
+        return found
+
+    def problems(self, since: datetime.datetime) -> Problems:
+        """The sessions last seen since ``since`` that did not complete, grouped by rig, experiment and the step they
+        stopped at (most first), and the rigs whose latest two or more sessions all did not complete."""
+        statuses = ", ".join("?" * len(PROBLEM_STATUSES))
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT run_id, rig_id, experiment, current_step, status, reason, last_seen_at FROM sessions "
+                f"WHERE last_seen_at >= ? AND status IN ({statuses}) ORDER BY last_seen_at DESC",
+                (_utc(since), *PROBLEM_STATUSES),
+            ).fetchall()
+            ended = self._db.execute(
+                "SELECT rig_id, status, last_seen_at FROM sessions WHERE rig_id IS NOT NULL AND status != 'running' "
+                "ORDER BY rig_id, last_seen_at DESC"
+            ).fetchall()
+        groups: dict[tuple, ProblemGroup] = {}
+        for r in rows:
+            key = (r["rig_id"], r["experiment"], r["current_step"])
+            group = groups.get(key)
+            if group is None:
+                group = groups[key] = ProblemGroup(
+                    rig_id=r["rig_id"], experiment=r["experiment"], step=r["current_step"], count=0, statuses={},
+                    last_seen_at=_parse(r["last_seen_at"]), run_ids=[],
+                )  # fmt: skip
+            group.count += 1
+            group.statuses[r["status"]] = group.statuses.get(r["status"], 0) + 1
+            if r["reason"] and r["reason"] not in group.reasons and len(group.reasons) < 3:
+                group.reasons.append(r["reason"])
+            if len(group.run_ids) < 20:
+                group.run_ids.append(r["run_id"])
+        streaks: list[RigStreak] = []
+        for rig_id, sessions in itertools.groupby(ended, key=lambda r: r["rig_id"]):
+            in_a_row, last_completed = 0, None
+            for r in sessions:
+                if r["status"] not in PROBLEM_STATUSES:
+                    last_completed = _parse(r["last_seen_at"]) if r["status"] == "completed" else None
+                    break
+                in_a_row += 1
+            if in_a_row >= 2:
+                streaks.append(RigStreak(rig_id=rig_id, in_a_row=in_a_row, last_completed_at=last_completed))
+        return Problems(
+            since=since,
+            groups=sorted(groups.values(), key=lambda g: (-g.count, -(g.last_seen_at or since).timestamp())),
+            streaks=sorted(streaks, key=lambda s: -s.in_a_row),
+        )
 
     def total_bytes(self) -> int:
         """How much the stored archives take."""
@@ -581,6 +745,33 @@ def _closed_by(path: Path) -> str | None:
         if event.get("type") == "run_closed" and isinstance(event.get("closed_by"), str):
             closed_by = event["closed_by"]
     return closed_by
+
+
+def _parse(value: str | None) -> datetime.datetime | None:
+    """A time stored as ISO text, in UTC (None if missing or not a time)."""
+    if not value:
+        return None
+    try:
+        parsed = datetime.datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=datetime.UTC)
+
+
+def _segments(entries: list[sqlite3.Row], end: datetime.datetime) -> list[ActivitySegment]:
+    """A session's timeline as stretches: each lasting state runs until the next entry, the last one until ``end``."""
+    segments = []
+    for entry, following in itertools.zip_longest(entries, entries[1:]):
+        began = _parse(entry["ts"])
+        if began is None or entry["state"] not in _SPANS:
+            continue
+        stop = _parse(following["ts"]) if following is not None else end
+        if stop is None or stop <= began:
+            continue
+        segments.append(
+            ActivitySegment(state=entry["state"], start=began, end=stop, step=entry["step"], detail=entry["detail"])
+        )
+    return segments
 
 
 def _session(row: sqlite3.Row) -> StoredSession:

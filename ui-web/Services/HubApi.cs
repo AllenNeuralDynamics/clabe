@@ -25,6 +25,7 @@ public sealed record SessionQuery(
     string? Rig = null,
     string? Experiment = null,
     string? Status = null,
+    string? Subject = null,
     string Sort = "last_seen_at",
     bool Descending = true,
     int Limit = 50,
@@ -75,6 +76,10 @@ public sealed class HubApi(HttpClient http, RunApi run)
     public async Task RestartDaemonAsync(string rig, bool force) =>
         await EnsureOk(await http.PostAsync(
             $"rigs/{Uri.EscapeDataString(rig)}/api/daemon/restart?force={(force ? "true" : "false")}", null));
+
+    /// <summary>Stops the run going on on a rig (through its daemon, which ends it and what it started).</summary>
+    public async Task StopRunAsync(string rig) =>
+        await EnsureOk(await http.PostAsync($"rigs/{Uri.EscapeDataString(rig)}/api/daemon/runs/current/stop", null));
 
     /// <summary>Restarts a rig's daemon over SSH (it hangs or is not running), with the operator's rig account: sent
     /// with this request only.</summary>
@@ -232,9 +237,28 @@ public sealed class HubApi(HttpClient http, RunApi run)
         Add("rig", query.Rig);
         Add("experiment", query.Experiment);
         Add("status", query.Status);
+        Add("subject", query.Subject);
         var response = await http.GetAsync($"api/hub/sessions?{string.Join('&', args)}");
         await EnsureOk(response);
         return (await response.Content.ReadFromJsonAsync<SessionPage>(Json.Options))!;
+    }
+
+    /// <summary>The sessions that went on between <paramref name="since"/> and <paramref name="until"/>, laid out in
+    /// time (for the fleet's timeline).</summary>
+    public async Task<List<SessionActivity>> ActivityAsync(DateTimeOffset since, DateTimeOffset until)
+    {
+        var response = await http.GetAsync(
+            $"api/hub/sessions/activity?since={Uri.EscapeDataString(since.ToString("o"))}&until={Uri.EscapeDataString(until.ToString("o"))}");
+        await EnsureOk(response);
+        return (await response.Content.ReadFromJsonAsync<List<SessionActivity>>(Json.Options))!;
+    }
+
+    /// <summary>What went wrong since <paramref name="since"/>: repeated failures, and rigs failing in a row.</summary>
+    public async Task<Problems> ProblemsAsync(DateTimeOffset since)
+    {
+        var response = await http.GetAsync($"api/hub/sessions/problems?since={Uri.EscapeDataString(since.ToString("o"))}");
+        await EnsureOk(response);
+        return (await response.Content.ReadFromJsonAsync<Problems>(Json.Options))!;
     }
 
     /// <summary>One session, with its timeline.</summary>

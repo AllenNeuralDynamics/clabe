@@ -37,6 +37,8 @@
         <p class="hint">Now <span class="mono">@ReportTime.Exact(_now)</span>@(ReportTime.Utc ? "" : $" ({Offset(_now)})"). Times are kept in UTC; only how they are shown changes.</p>
     </section>
 
+    @Sections
+
     @if (About is not null)
     {
         <section aria-labelledby="settings-about">
@@ -56,6 +58,8 @@
     [Parameter] public bool Compact { get; set; }
     /// <summary>What serves the page (the hub's Settings tab).</summary>
     [Parameter] public RenderFragment? About { get; set; }
+    /// <summary>More sections, before About (the hub's notifications).</summary>
+    [Parameter] public RenderFragment? Sections { get; set; }
 
     private IJSObjectReference? _ui;
     private string _theme = "system";

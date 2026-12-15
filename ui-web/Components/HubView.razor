@@ -1,5 +1,6 @@
-@* The fleet (served by a hub): which runs wait for an answer, what every rig is doing, and the issue reports
-   collected from the rigs. Ctrl+K jumps to a rig. *@
+@* The fleet (served by a hub): which runs wait for an answer (on every tab), what every rig is doing and the clabe it
+   runs, every session (live, past, and a day's timeline) and the issue reports to triage. It can notify this browser
+   when a run waits long, fails, or loses its rig. Ctrl+K jumps to a rig. *@
 @inject HubApi Hub
 @inject IJSRuntime JS
 @inject NavigationManager Navigation
@@ -41,21 +42,41 @@
         </button>
         <button type="button" role="tab" id="tab-sessions" aria-selected="@(_tab == "sessions")" aria-controls="panel-sessions"
                 class="tab @(_tab == "sessions" ? "on" : "")" @onclick='() => Show("sessions")' @onkeydown="OnTabKey">
-            <HubIcon Name="flask" Size="15" /> Live sessions <span class="n">@LiveCount</span>
+            <HubIcon Name="flask" Size="15" /> Sessions <span class="n @(LiveCount > 0 ? "live" : "")" title="Running now">@LiveCount</span>
+        </button>
+        <button type="button" role="tab" id="tab-needs" aria-selected="@(_tab == "needs")" aria-controls="panel-needs"
+                class="tab @(_tab == "needs" ? "on" : "")" @onclick='() => Show("needs")' @onkeydown="OnTabKey">
+            <HubIcon Name="message" Size="15" /> Needs a look <span class="n @(_needsCount > 0 ? "bad" : "")" title="Repeated failures, and rigs failing in a row (last 7 days)">@_needsCount</span>
         </button>
         <button type="button" role="tab" id="tab-reports" aria-selected="@(_tab == "reports")" aria-controls="panel-reports"
                 class="tab @(_tab == "reports" ? "on" : "")" @onclick='() => Show("reports")' @onkeydown="OnTabKey">
-            <HubIcon Name="inbox" Size="15" /> Reports <span class="n">@Reports</span>
-        </button>
-        <button type="button" role="tab" id="tab-history" aria-selected="@(_tab == "history")" aria-controls="panel-history"
-                class="tab @(_tab == "history" ? "on" : "")" @onclick='() => Show("history")' @onkeydown="OnTabKey">
-            <HubIcon Name="clock" Size="15" /> History
+            <HubIcon Name="inbox" Size="15" /> Reports <span class="n @(_newReports > 0 ? "new" : "")" title="New reports, not triaged yet">@(_newReports ?? Reports)</span>
         </button>
         <button type="button" role="tab" id="tab-settings" aria-selected="@(_tab == "settings")" aria-controls="panel-settings"
                 class="tab settings-tab @(_tab == "settings" ? "on" : "")" @onclick='() => Show("settings")' @onkeydown="OnTabKey">
             <HubIcon Name="settings" Size="15" /> Settings
         </button>
     </nav>
+
+    @if (_tab != "rigs" && Waiting.Count > 0)
+    {
+        <div class="needs-bar" role="status">
+            <span class="pulse" aria-hidden="true"></span>
+            <strong>@Waiting.Count run@(Waiting.Count == 1 ? "" : "s") waiting for an answer</strong>
+            @foreach (var rig in Waiting.Take(3))
+            {
+                <a class="needs-item" href="@Hub.RigUrl(rig.Id, runPage: true)" title="@rig.Waiting!.Label">
+                    <span class="rig-id">@HubRigCard.DisplayName(rig)</span>
+                    <span class="truncate">@rig.Waiting!.Label</span>
+                    <span class="since">@ReportTime.Duration(DateTimeOffset.UtcNow - rig.Waiting!.Since)</span>
+                </a>
+            }
+            @if (Waiting.Count > 3)
+            {
+                <button type="button" class="ghost sm" @onclick='() => Show("rigs")'>+@(Waiting.Count - 3) more</button>
+            }
+        </div>
+    }
 
     <main class="content @_tab @(_unreachable ? "stale" : null)">
         @if (_unreachable)
@@ -119,6 +140,8 @@
                     </section>
                 }
 
+                <HubVersions Rigs="_rigs" HubVersion="@_version" @bind-OnlyBehind="_onlyBehind" />
+
                 <section aria-labelledby="rigs-title">
                     <div class="section-head">
                         <h2 id="rigs-title">Rigs</h2>
@@ -153,7 +176,8 @@
                             <div class="grid" aria-labelledby="@head">
                                 @foreach (var rig in group.Rigs)
                                 {
-                                    <HubRigCard Rig="rig" @key="rig.Id" OnChanged="Refresh" />
+                                    <HubRigCard Rig="rig" @key="rig.Id" OnChanged="Refresh" HubVersion="@_version"
+                                                FailedInARow="@(_streaks.GetValueOrDefault(rig.Id))" />
                                 }
                             </div>
                         }
@@ -165,19 +189,50 @@
         else if (_tab == "sessions")
         {
             <div id="panel-sessions" role="tabpanel" aria-labelledby="tab-sessions" class="reports-panel">
-                <LiveSessions @key="_panel" Rigs="_rigs" />
+                <SessionHistory @key="_panel" Rigs="_rigs" HubUnreachable="_unreachable" />
             </div>
         }
-        else if (_tab == "history")
+        else if (_tab == "needs")
         {
-            <div id="panel-history" role="tabpanel" aria-labelledby="tab-history" class="reports-panel">
-                <SessionHistory @key="_panel" Rigs="_rigs" HubUnreachable="_unreachable" />
+            <div id="panel-needs" role="tabpanel" aria-labelledby="tab-needs">
+                <NeedsALook @key="_panel" />
             </div>
         }
         else if (_tab == "settings")
         {
             <div id="panel-settings" role="tabpanel" aria-labelledby="tab-settings" class="settings-panel">
                 <SettingsPanel @key="_panel">
+                    <Sections>
+                        <section aria-labelledby="settings-notify">
+                            <h2 id="settings-notify">Notifications</h2>
+                            @if (_permission == "unsupported")
+                            {
+                                <p class="hint">This browser cannot show notifications.</p>
+                            }
+                            else
+                            {
+                                <label class="check">
+                                    <input type="checkbox" checked="@_notify" @onchange="e => SetNotify(e.Value is true)" />
+                                    Notify this browser while the hub is open
+                                </label>
+                                <ul class="hint notify-list">
+                                    <li>a run has waited for an answer for more than
+                                        <select class="inline" value="@_waitMinutes" @onchange="SetWaitMinutes" disabled="@(!_notify)" aria-label="Minutes">
+                                            @foreach (var m in new[] { 1, 2, 5, 10, 15, 30 })
+                                            {
+                                                <option value="@m">@m</option>
+                                            }
+                                        </select> min</li>
+                                    <li>a run failed or was aborted</li>
+                                    <li>a rig went offline during a run</li>
+                                </ul>
+                                @if (_permission == "denied")
+                                {
+                                    <p class="hint warn">This browser blocks notifications from this page: allow them in the site settings (the icon left of the address).</p>
+                                }
+                            }
+                        </section>
+                    </Sections>
                     <About>
                         <dl class="about">
                             <dt>Hub</dt>
@@ -251,6 +306,17 @@
     private IJSObjectReference? _shortcuts;
     private DotNetObjectReference<HubView>? _self;
 
+    private bool _onlyBehind;  // the rig grid shows only rigs on an older clabe than the hub
+    private Dictionary<string, long> _streaks = [];  // rig → how many of its latest sessions did not complete
+    private long? _newReports;  // reports not triaged yet
+    private int _needsCount;  // what Needs a look shows: rigs failing in a row, and failures repeated in the last 7 days
+    private int _ticks;
+    private string _permission = "default";
+    private bool _notify;
+    private int _waitMinutes = 5;
+    private readonly HashSet<string> _notified = [];  // what was notified already (prompt ids, run failures, offline rigs)
+    private Dictionary<string, RigStatus> _before = [];
+
     private int Busy => _rigs?.Count(r => r.Reachable && r.Status == "busy") ?? 0;
     private int LiveCount => _rigs?.Count(r => r.Reachable && r.Session is not null) ?? 0;
     private int Offline => (_rigs ?? []).Count(r => !IsOnline(r));
@@ -265,10 +331,12 @@
     private string _q = "";
 
     /// <summary>The rigs the search matches: by comp_id, rig_id, hostname, name in the hub, IP or what they run.</summary>
-    private List<RigStatus> ShownRigs => string.IsNullOrWhiteSpace(_q)
-        ? _rigs ?? []
-        : (_rigs ?? []).Where(r => $"{HubRigCard.SearchText(r)} {r.Experiment} {r.CurrentStepTitle}"
-            .Contains(_q.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
+    private List<RigStatus> ShownRigs => (string.IsNullOrWhiteSpace(_q)
+            ? _rigs ?? []
+            : (_rigs ?? []).Where(r => $"{HubRigCard.SearchText(r)} {r.Experiment} {r.CurrentStepTitle}"
+                .Contains(_q.Trim(), StringComparison.OrdinalIgnoreCase)).ToList())
+        .Where(r => !_onlyBehind || VersionText.IsBehind(r.ClabeVersion, _version))
+        .ToList();
 
     private sealed record RigGroup(int Index, string? RigId, List<RigStatus> Rigs, int Offline);
 
@@ -296,7 +364,16 @@
             _version = null; // the page works without it
         }
         await Refresh();
-        _timer = new Timer(_ => InvokeAsync(async () => { await Refresh(); StateHasChanged(); }), null, 2000, 2000);
+        await RefreshSlow();
+        _timer = new Timer(_ => InvokeAsync(async () =>
+        {
+            await Refresh();
+            if (++_ticks % 15 == 0)
+            {
+                await RefreshSlow();
+            }
+            StateHasChanged();
+        }), null, 2000, 2000);
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -306,6 +383,9 @@
             _ui = await JS.InvokeAsync<IJSObjectReference>("import", "./js/ui.js");
             _self = DotNetObjectReference.Create(this);
             _shortcuts = await _ui.InvokeAsync<IJSObjectReference>("listenShortcuts", _self);
+            _permission = await _ui.InvokeAsync<string>("notificationPermission");
+            _notify = _permission == "granted" && await JS.InvokeAsync<string?>("localStorage.getItem", NotifyKey) == "on";
+            _waitMinutes = int.TryParse(await JS.InvokeAsync<string?>("localStorage.getItem", WaitKey), out var m) ? m : 5;
             StateHasChanged();
         }
         // "(2) clabe hub" and a dot on the icon while runs wait: seen from another tab
@@ -335,7 +415,12 @@
     private static string TabOf(string uri)
     {
         var tab = System.Web.HttpUtility.ParseQueryString(new Uri(uri).Query)["tab"];
-        return tab is "reports" or "sessions" or "history" or "settings" ? tab : "rigs";
+        return tab switch
+        {
+            "reports" or "sessions" or "needs" or "settings" => tab,
+            "history" => "sessions",  // the History tab is part of Sessions now: its links still open it
+            _ => "rigs",
+        };
     }
 
     /// <summary>A link to another tab (a report's session, a session's report) opens that tab.</summary>
@@ -356,6 +441,8 @@
         try
         {
             _rigs = await Hub.RigsAsync();
+            RigNames.Update(_rigs);
+            await NotifyChanges(_rigs);
             _error = null;
             _unreachable = false;
             _lastSeen = DateTimeOffset.UtcNow;
@@ -377,6 +464,98 @@
 
     /// <summary>Shows a tab; the tab already shown goes back to its start (its list, without the report or session
     /// open, its search cleared).</summary>
+    /// <summary>What is polled less often (every 30 s): rigs failing in a row, and the reports not triaged yet.</summary>
+    private async Task RefreshSlow()
+    {
+        try
+        {
+            var problems = await Hub.ProblemsAsync(DateTimeOffset.UtcNow.AddDays(-7));
+            _streaks = problems.Streaks.ToDictionary(s => s.RigId, s => s.InARow);
+            _needsCount = problems.Streaks.Count + problems.Groups.Count(g => g.Count >= 2);
+        }
+        catch (HttpRequestException)
+        {
+            // the page works without it (e.g. a hub that keeps no sessions)
+        }
+        try
+        {
+            _newReports = (await Hub.ReportsAsync(new ReportQuery(Status: "new", Limit: 1))).Total;
+        }
+        catch (HttpRequestException)
+        {
+            _newReports = null;
+        }
+    }
+
+    private const string NotifyKey = "clabe.hub.notify";
+    private const string WaitKey = "clabe.hub.notify.wait";
+
+    private async Task SetNotify(bool on)
+    {
+        if (on && _ui is not null && _permission != "granted")
+        {
+            _permission = await _ui.InvokeAsync<string>("requestNotifications");
+        }
+        _notify = on && _permission == "granted";
+        await JS.InvokeVoidAsync("localStorage.setItem", NotifyKey, _notify ? "on" : "off");
+        if (_notify && _rigs is not null)
+        {
+            Remember(_rigs);  // from now on: not what already happened
+        }
+    }
+
+    private async Task SetWaitMinutes(ChangeEventArgs e)
+    {
+        _waitMinutes = int.TryParse(e.Value?.ToString(), out var m) ? m : 5;
+        await JS.InvokeVoidAsync("localStorage.setItem", WaitKey, _waitMinutes.ToString());
+    }
+
+    /// <summary>Marks what is going on now as notified: only what happens next notifies.</summary>
+    private void Remember(List<RigStatus> rigs)
+    {
+        foreach (var rig in rigs)
+        {
+            if (rig.Waiting is { } waiting)
+            {
+                _notified.Add($"wait:{waiting.PromptId}");
+            }
+        }
+        _before = rigs.ToDictionary(r => r.Id);
+    }
+
+    /// <summary>Notifies this browser (when asked to) of a run waiting long, a run that failed, a rig lost mid-run.</summary>
+    private async Task NotifyChanges(List<RigStatus> rigs)
+    {
+        var before = _before;
+        _before = rigs.ToDictionary(r => r.Id);
+        if (!_notify || _ui is null || before.Count == 0)
+        {
+            return;
+        }
+        foreach (var rig in rigs)
+        {
+            var name = HubRigCard.DisplayName(rig);
+            var url = Hub.RigUrl(rig.Id, runPage: true);
+            if (rig.Waiting is { } waiting && DateTimeOffset.UtcNow - waiting.Since > TimeSpan.FromMinutes(_waitMinutes)
+                && _notified.Add($"wait:{waiting.PromptId}"))
+            {
+                await _ui.InvokeAsync<bool>("notify", $"{name} waits for an answer",
+                    $"{waiting.Label} · waiting {ReportTime.Duration(DateTimeOffset.UtcNow - waiting.Since)}", $"wait-{rig.Id}", url);
+            }
+            before.TryGetValue(rig.Id, out var was);
+            if (rig.RunStatus is "failed" or "aborted" && rig.RunId is { } runId && _notified.Add($"end:{runId}"))
+            {
+                await _ui.InvokeAsync<bool>("notify", $"The run on {name} {rig.RunStatus}",
+                    $"{rig.Experiment} · at {rig.CurrentStepTitle ?? rig.CurrentStep ?? "an unknown step"}", $"end-{rig.Id}", url);
+            }
+            if (was is { Reachable: true, Status: "busy" } && !rig.Reachable && _notified.Add($"offline:{was.RunId ?? rig.Id}"))
+            {
+                await _ui.InvokeAsync<bool>("notify", $"{name} went offline during a run",
+                    $"{was.Experiment ?? "Its run"} · {rig.Error ?? "no answer"}", $"offline-{rig.Id}", null);
+            }
+        }
+    }
+
     private void Show(string tab)
     {
         var again = tab == _tab;
@@ -384,8 +563,10 @@
         // keep the tab in the address, so a reload or a shared link opens it
         var uri = new Uri(Navigation.Uri);
         var query = System.Web.HttpUtility.ParseQueryString(uri.Query);
-        query.Remove("report");  // a report's address belongs to the Reports tab
-        query.Remove("session");  // a session's, to the History tab
+        foreach (var own in new[] { "report", "session", "rig", "subject", "experiment", "view" })
+        {
+            query.Remove(own);  // a report's, a session's and the sessions' filters belong to their tab
+        }
         if (tab != "rigs")
         {
             query["tab"] = tab;
@@ -416,7 +597,7 @@
 
     private void OnTabKey(KeyboardEventArgs e)
     {
-        string[] tabs = ["rigs", "sessions", "reports", "history", "settings"];
+        string[] tabs = ["rigs", "sessions", "needs", "reports", "settings"];
         var at = Array.IndexOf(tabs, _tab);
         if (e.Key is "ArrowRight" or "ArrowLeft")
         {

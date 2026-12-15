@@ -21,7 +21,8 @@
 .sessions tbody tr:last-child td { border-bottom: 0; }
 
 .c-start { width: 128px; white-space: nowrap; color: var(--text) !important; font-variant-numeric: tabular-nums; }
-.c-rig { width: 84px; }
+.c-rig { width: 104px; }
+td.c-rig .rig { white-space: nowrap; }
 .c-state { width: 136px; }
 .c-exp { width: 140px; color: var(--text) !important; }
 .c-subject { width: 100px; }
@@ -67,3 +68,10 @@
 /* the open button stays in view while the details scroll sideways */
 .sessions .c-open { position: sticky; right: 0; z-index: 1; background: var(--surface); box-shadow: -1px 0 0 var(--border); }
 .sessions th.c-open { z-index: 3; background: var(--surface-2); }
+
+/* above the session history */
+.browser.compact { height: auto; flex: 0 0 auto; }
+.browser.compact .reports-card { flex: 0 0 auto; min-height: 0; max-height: 360px; }
+.live-head { display: flex; align-items: center; gap: var(--s2); }
+.live-head h2 { font-size: var(--text-md); font-weight: 650; }
+.live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--info); box-shadow: 0 0 0 4px var(--info-soft); }
