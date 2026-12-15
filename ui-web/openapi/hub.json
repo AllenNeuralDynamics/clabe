@@ -3466,6 +3466,36 @@
             }
           },
           {
+            "description": "Only those last at this step",
+            "in": "query",
+            "name": "step",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only those last at this step",
+              "title": "Step"
+            }
+          },
+          {
+            "description": "Only those that did not complete (as in /sessions/problems)",
+            "in": "query",
+            "name": "problems",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Only those that did not complete (as in /sessions/problems)",
+              "title": "Problems",
+              "type": "boolean"
+            }
+          },
+          {
             "description": "Only last seen at or after",
             "in": "query",
             "name": "since",

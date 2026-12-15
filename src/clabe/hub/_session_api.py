@@ -77,6 +77,10 @@ def session_routes(api: APIRouter, fleet: Fleet) -> None:
         experiment: Annotated[str | None, Query(description="Only of this experiment")] = None,
         subject: Annotated[str | None, Query(description="Only of this subject")] = None,
         status: Annotated[str | None, Query(description="Only with this status")] = None,
+        step: Annotated[str | None, Query(description="Only those last at this step")] = None,
+        problems: Annotated[
+            bool, Query(description="Only those that did not complete (as in /sessions/problems)")
+        ] = False,
         since: Annotated[datetime.datetime | None, Query(description="Only last seen at or after")] = None,
         until: Annotated[datetime.datetime | None, Query(description="Only last seen before")] = None,
         q: Annotated[str | None, Query(description="Text found (any case) in its run id, rig, names")] = None,
@@ -92,6 +96,8 @@ def session_routes(api: APIRouter, fleet: Fleet) -> None:
             experiment=experiment,
             subject=subject,
             status=status,
+            step=step,
+            problems=problems,
             since=since,
             until=until,
             q=q,

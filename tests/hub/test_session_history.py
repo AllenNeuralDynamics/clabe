@@ -310,6 +310,9 @@ def test_problems_group_where_failures_repeat_and_find_failing_rigs(store: Sessi
     assert top.run_ids == ["m3", "m2", "m1"] and top.reasons == ["mappers broke"]
     assert [(s.rig_id, s.in_a_row) for s in found.streaks] == [("rig-3", 3)]  # rig-4 completed its latest
     assert found.streaks[0].last_completed_at is not None
+    # a group's sessions, and only those: same rig, experiment and step, did not complete, in the same window
+    page = store.query(rig=top.rig_id, experiment=top.experiment, step=top.step, problems=True, since=found.since)
+    assert [s.run_id for s in page.items] == top.run_ids and page.counts == top.statuses
 
 
 def test_the_hub_api_serves_activity_and_problems(tmp_path: Path):

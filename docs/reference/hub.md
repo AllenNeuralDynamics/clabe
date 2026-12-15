@@ -100,7 +100,7 @@ presents each rig's token for them.
   complete. Its **⋯** menu enters its token, restarts its daemon and removes it.
 - **Needs a look** groups the sessions of the last day, 7 or 30 days that did not complete by rig, experiment and
   the step they stopped at, where it happened twice or more, and lists the rigs whose latest sessions all did not
-  complete.
+  complete. A group's **Sessions** lists those sessions only.
 - **Timeline.** One row per rig, each session a bar from its start to its end, coloured by how it ended; the
   stretches it waited on a prompt and its rig was offline are marked on it. A bar opens the session.
 - **Filters.** A rig or a subject in the sessions table filters on it. Counts by status sit above the table; a count
@@ -195,7 +195,7 @@ Interactive docs at `/docs`.
 | `GET /api/hub/reports/{id}/zip` | Its zip |
 | `GET /api/hub/reports/{id}/files` | Its files: `[{path, size}]` |
 | `GET /api/hub/reports/{id}/files/{path}` | A file's text (up to 20 MB) |
-| `GET /api/hub/sessions` | Sessions: `rig`, `experiment`, `subject`, `status`, `since`, `until` (last seen), `q`, `sort`, `order`, `limit`, `offset` → `{total, items, counts}` (`counts`: by status, every filter but `status`) |
+| `GET /api/hub/sessions` | Sessions: `rig`, `experiment`, `subject`, `status`, `step` (where it was last), `problems=true` (did not complete), `since`, `until` (last seen), `q`, `sort`, `order`, `limit`, `offset` → `{total, items, counts}` (`counts`: by status, every filter but `status`) |
 | `GET /api/hub/sessions/activity?since=&until=` | The sessions in a window (31 days at most), with the stretches each spent running, waiting, closing or offline |
 | `GET /api/hub/sessions/problems?since=` | What did not complete (default: the last 7 days), by rig, experiment and step, and the rigs failing in a row |
 | `GET /api/hub/sessions/usage` | How many sessions are kept, their size, and the limits |

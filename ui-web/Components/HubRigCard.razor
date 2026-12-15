@@ -260,7 +260,7 @@
     private void OpenSessions() =>
         Navigation.NavigateTo(Navigation.GetUriWithQueryParameters(new Dictionary<string, object?>
         {
-            ["tab"] = "sessions", ["rig"] = Rig.Id, ["session"] = null, ["subject"] = null, ["view"] = null,
+            ["tab"] = "sessions", ["rig"] = Rig.Id, ["session"] = null, ["subject"] = null, ["view"] = null, ["step"] = null, ["problems"] = null, ["since"] = null,
         }), replace: false);
 
     private async Task StopRun()

@@ -137,4 +137,4 @@
 }
 .filtered strong { color: var(--text); }
 .filtered .mono { font-family: var(--mono); }
-.filtered button { margin-left: auto; }
+.filtered .grow { flex: 1; }

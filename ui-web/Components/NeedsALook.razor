@@ -94,7 +94,7 @@
                             </div>
                             <div class="actions">
                                 <button type="button" class="ghost sm" @onclick="() => OpenSession(group.RunIds[0])">Latest</button>
-                                <button type="button" class="sm" @onclick="() => Sessions(group.RigId, group.Experiment)">Sessions <HubIcon Name="right" Size="13" /></button>
+                                <button type="button" class="sm" title="These @group.Count sessions" @onclick="() => GroupSessions(group)">Sessions <HubIcon Name="right" Size="13" /></button>
                             </div>
                         </div>
                     }
@@ -147,17 +147,27 @@
     private static IEnumerable<(string Status, long Count)> Statuses(ProblemGroup group) =>
         (group.Statuses ?? []).Where(s => s.Value is not null).Select(s => (s.Key, (long)s.Value!)).OrderByDescending(s => s.Item2);
 
+    /// <summary>The Sessions tab on a group's sessions only: its rig, experiment and step, those that did not
+    /// complete, in the window shown.</summary>
+    private void GroupSessions(ProblemGroup group) =>
+        Navigation.NavigateTo(Navigation.GetUriWithQueryParameters(new Dictionary<string, object?>
+        {
+            ["tab"] = "sessions", ["rig"] = group.RigId, ["experiment"] = group.Experiment, ["step"] = group.Step,
+            ["problems"] = "1", ["since"] = _problems?.Since.ToString("o"), ["session"] = null, ["view"] = null,
+            ["subject"] = null,
+        }));
+
     /// <summary>The Sessions tab, filtered to a rig (and an experiment).</summary>
     private void Sessions(string? rig, string? experiment) =>
         Navigation.NavigateTo(Navigation.GetUriWithQueryParameters(new Dictionary<string, object?>
         {
-            ["tab"] = "sessions", ["rig"] = rig, ["experiment"] = experiment, ["session"] = null, ["view"] = null, ["subject"] = null,
+            ["tab"] = "sessions", ["rig"] = rig, ["experiment"] = experiment, ["session"] = null, ["view"] = null, ["subject"] = null, ["step"] = null, ["problems"] = null, ["since"] = null,
         }));
 
     private void OpenSession(string runId) =>
         Navigation.NavigateTo(Navigation.GetUriWithQueryParameters(new Dictionary<string, object?>
         {
-            ["tab"] = "sessions", ["session"] = runId, ["rig"] = null, ["experiment"] = null, ["view"] = null, ["subject"] = null,
+            ["tab"] = "sessions", ["session"] = runId, ["rig"] = null, ["experiment"] = null, ["view"] = null, ["subject"] = null, ["step"] = null, ["problems"] = null, ["since"] = null,
         }));
 
     public void Dispose()

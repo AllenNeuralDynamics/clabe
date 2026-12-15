@@ -26,6 +26,9 @@ public sealed record SessionQuery(
     string? Experiment = null,
     string? Status = null,
     string? Subject = null,
+    string? Step = null,
+    bool Problems = false,
+    DateTimeOffset? Since = null,
     string Sort = "last_seen_at",
     bool Descending = true,
     int Limit = 50,
@@ -238,6 +241,9 @@ public sealed class HubApi(HttpClient http, RunApi run)
         Add("experiment", query.Experiment);
         Add("status", query.Status);
         Add("subject", query.Subject);
+        Add("step", query.Step);
+        Add("problems", query.Problems ? "true" : null);
+        Add("since", query.Since?.ToString("o"));
         var response = await http.GetAsync($"api/hub/sessions?{string.Join('&', args)}");
         await EnsureOk(response);
         return (await response.Content.ReadFromJsonAsync<SessionPage>(Json.Options))!;

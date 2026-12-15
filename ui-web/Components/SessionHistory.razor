@@ -25,18 +25,28 @@
 }
 else
 {
-@if (_query.Rig is not null || _query.Experiment is not null || _query.Subject is not null)
+@if (_query.Rig is not null || _query.Experiment is not null || _query.Subject is not null || Pattern)
 {
     <div class="filtered" role="status">
         <HubIcon Name="filter" Size="14" />
-        <span>Sessions of</span>
+        <span>@(_query.Problems ? "Sessions that did not complete" : "Sessions")@(_query.Rig is null ? "" : " on")</span>
         @if (_query.Rig is { } filteredRig) { <strong class="mono">@RigNames.Of(filteredRig)</strong> }
         @if (_query.Experiment is { } filteredExperiment) { <strong>@filteredExperiment</strong> }
+        @if (_query.Step is { } filteredStep) { <span>stopped at</span><strong>@filteredStep</strong> }
         @if (_query.Subject is { } filteredSubject) { <span>subject</span><strong class="mono">@filteredSubject</strong> }
+        @if (_query.Since is { } filteredSince) { <span>since @ReportTime.Ago(filteredSince)</span> }
+        <span class="grow"></span>
+        @if (Pattern && _query.Rig is { } patternRig)
+        {
+            <button type="button" class="ghost sm" @onclick="() => FilterTo(patternRig, null)">All of @RigNames.Of(patternRig)</button>
+        }
         <button type="button" class="ghost sm" @onclick="ClearFilters">Show all sessions</button>
     </div>
 }
-<LiveSessions Rigs="Rigs" Compact="true" Rig="@_query.Rig" />
+@if (!Pattern)
+{
+    <LiveSessions Rigs="Rigs" Compact="true" Rig="@_query.Rig" />
+}
 
 <div class="browser">
     <div class="toolbar">
@@ -108,7 +118,7 @@ else
                     <i class="dot @SessionText.StatusClass(status)"></i>@status <strong>@n</strong>
                 </button>
             }
-            @if (CompletedShare is { } share)
+            @if (!_query.Problems && CompletedShare is { } share)
             {
                 <span class="grow"></span>
                 <span class="subtle" title="Of the sessions that ended (running ones aside)">@share completed</span>
@@ -353,6 +363,9 @@ else
             Rig = address["rig"] is { Length: > 0 } rig ? rig : null,
             Subject = address["subject"] is { Length: > 0 } subject ? subject : null,
             Experiment = address["experiment"] is { Length: > 0 } experiment ? experiment : null,
+            Step = address["step"] is { Length: > 0 } step ? step : null,
+            Problems = address["problems"] is "1" or "true",
+            Since = DateTimeOffset.TryParse(address["since"], out var since) ? since : null,
         };
         await Load();
         // sessions change as the hub polls: refresh quietly while the table is on screen
@@ -388,7 +401,10 @@ else
     /// cell.</summary>
     private async Task FilterTo(string? rig, string? experiment)
     {
-        _query = _query with { Rig = rig, Experiment = experiment, Status = null, Offset = 0 };
+        _query = _query with
+        {
+            Rig = rig, Experiment = experiment, Step = null, Problems = false, Since = null, Status = null, Offset = 0,
+        };
         SetAddress(null);
         await Load();
     }
@@ -470,12 +486,20 @@ else
             Subject = Value(subject, _query.Subject),
             Offset = 0,
         };
-        if (rig is not null || subject is not null)
+        if (rig is not null || experiment is not null)
+        {
+            // another rig or experiment than a Needs a look pattern's: its sessions, not the pattern's
+            _query = _query with { Step = null, Problems = false, Since = null };
+        }
+        if (rig is not null || experiment is not null || subject is not null)
         {
             SetAddress(null);
         }
         await Load();
     }
+
+    /// <summary>Opened on a Needs a look pattern: its step, only what did not complete, in its window.</summary>
+    private bool Pattern => _query.Step is not null || _query.Problems || _query.Since is not null;
 
     private async Task ClearFilters()
     {
@@ -566,6 +590,9 @@ else
         Set("rig", _query.Rig);
         Set("subject", _query.Subject);
         Set("experiment", _query.Experiment);
+        Set("step", _query.Step);
+        Set("problems", _query.Problems ? "1" : null);
+        Set("since", _query.Since?.ToString("o"));
         Navigation.NavigateTo(uri.GetLeftPart(UriPartial.Path) + "?" + query, replace: true);
     }
 

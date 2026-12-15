@@ -532,6 +532,8 @@ class SessionStore:
         experiment: str | None = None,
         subject: str | None = None,
         status: str | None = None,
+        step: str | None = None,
+        problems: bool = False,
         since: datetime.datetime | None = None,
         until: datetime.datetime | None = None,
         q: str | None = None,
@@ -540,10 +542,18 @@ class SessionStore:
         limit: int = 100,
         offset: int = 0,
     ) -> SessionPage:
-        """The sessions matching every filter given (``since``/``until`` bound when they were last seen), sorted, a
-        page at a time."""
+        """The sessions matching every filter given (``since``/``until`` bound when they were last seen; ``step`` is
+        the step it was at last; ``problems`` keeps those that did not complete), sorted, a page at a time."""
         where, args = [], []
-        for column, value in (("rig_id", rig), ("experiment", experiment), ("subject", subject)):
+        if problems:
+            where.append(f"status IN ({', '.join('?' * len(PROBLEM_STATUSES))})")
+            args += PROBLEM_STATUSES
+        for column, value in (
+            ("rig_id", rig),
+            ("experiment", experiment),
+            ("subject", subject),
+            ("current_step", step),
+        ):
             if value is not None:
                 where.append(f"{_quote(column)} = ?")
                 args.append(value)
