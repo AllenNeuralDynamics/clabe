@@ -117,7 +117,8 @@ Each session is put together from two sources, joined by the run's id:
   the daemon's log, `rig.json` and `archive.json`; not its artifacts). The hub collects it like a report: it
   downloads it, stores it, then deletes it on the rig. The archive says how the session ended: `completed`,
   `aborted`, `failed`, or, when the run recorded no outcome, `stopped` (by the daemon) or `crashed`. Until it arrives,
-  a session whose process is gone shows `ended`.
+  a session whose process is gone shows the outcome a poll saw; if none did, `completed` when the daemon reports exit
+  code 0, else `ended`. Runs on clabe before 0.18.3 send no archive.
 
 Runs launched by the daemon and runs started from a terminal that announce themselves to it are archived. A rig keeps
 its archives under `%LOCALAPPDATA%\clabe\sessions` (`DAEMON_CLABE_SESSIONS_DIRECTORY`) until the hub collects them;

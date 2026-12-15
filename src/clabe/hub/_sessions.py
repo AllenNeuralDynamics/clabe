@@ -85,7 +85,8 @@ class StoredSession(BaseModel):
     status: str = Field(
         default="running",
         description="running, completed, aborted or failed as the run reported it; stopped or crashed when it "
-        "ended without an outcome; ended when its process is gone and its archive has not arrived",
+        "ended without an outcome; ended when its process is gone before the hub saw how it ended (and it did not "
+        "exit with 0) and its archive has not arrived",
     )
     reason: str | None = Field(default=None, description="Why it ended, when it did not complete")
     current_step: str | None = Field(default=None, description="The step it was on when last seen")
@@ -229,9 +230,12 @@ class SessionStore:
         if changed or row is None:
             self._write_sidecar(snapshot.run_id)
 
-    def mark(self, run_id: str, state: str, detail: str | None = None) -> None:
-        """Adds an entry to a known session's timeline (its process ended, its rig went offline or came back);
-        a session that only ``ended`` is marked so until its archive arrives."""
+    def mark(self, run_id: str, state: str, detail: str | None = None, *, exit_code: int | None = None) -> None:
+        """Adds an entry to a known session's timeline (its process ended, its rig went offline or came back).
+
+        A session whose process ended before a poll saw its outcome is ``completed`` when it exited with 0 (the
+        launcher's code for a completed run), else ``ended``, until its archive arrives and says how it ended.
+        """
         with self._lock:
             row = self._row(run_id)
             if row is None:
@@ -239,8 +243,11 @@ class SessionStore:
             now = _now()
             if not self._add_entry(run_id, now, state, row["current_step"], detail):
                 return
-            if state == "ended" and not row["archived"] and row["status"] == "running":
-                self._upsert(run_id, {"status": "ended"})
+            if state == "ended" and not row["archived"]:
+                values: dict[str, Any] = {"exit_code": exit_code}
+                if row["status"] == "running":
+                    values["status"] = "completed" if exit_code == 0 else "ended"
+                self._upsert(run_id, values)
         self._write_sidecar(run_id)
 
     def _add_entry(self, run_id: str, ts: datetime.datetime, state: str, step: str | None, detail: str | None) -> bool:
@@ -304,7 +311,15 @@ class SessionStore:
         partial.write_bytes(data)
         partial.replace(path)
         with self._lock:
-            self._ingest_archive(info.run_id, rig_id, info, _session_of(path), size=len(data), received_at=_now())
+            self._ingest_archive(
+                info.run_id,
+                rig_id,
+                info,
+                _session_of(path),
+                size=len(data),
+                received_at=_now(),
+                closed_by=_closed_by(path),
+            )
             self._add_entry(info.run_id, _now(), "archived", None, f"{info.status} ({len(data)} bytes)")
         self._write_sidecar(info.run_id)
         return self.get(info.run_id)
@@ -318,6 +333,7 @@ class SessionStore:
         *,
         size: int,
         received_at: datetime.datetime,
+        closed_by: str | None = None,
     ) -> None:
         """Fills the session's row from its archive (what the archive says wins over what polls saw)."""
         values: dict[str, Any] = {
@@ -334,6 +350,7 @@ class SessionStore:
             "archived": 1,
             "received_at": _utc(received_at),
             "size": size,
+            "closed_by": closed_by,
         }
         if session is not None:
             values |= {
@@ -414,7 +431,7 @@ class SessionStore:
             info = read_archive_info(archive)
             received = datetime.datetime.fromtimestamp(archive.stat().st_mtime, datetime.UTC)
             self._ingest_archive(run_id, None, info, _session_of(archive), size=archive.stat().st_size,
-                                 received_at=received)  # fmt: skip
+                                 received_at=received, closed_by=_closed_by(archive))  # fmt: skip
         self._write_sidecar(run_id)
         return True
 
@@ -544,6 +561,26 @@ def _session_of(path: Path) -> SessionInfo | None:
             return SessionInfo.model_validate_json(archive.read("session.json"))
     except (KeyError, OSError, zipfile.BadZipFile, ValidationError):
         return None
+
+
+def _closed_by(path: Path) -> str | None:
+    """Who closed the session of an archive (its ``run_closed`` event), if it was closed."""
+    closed_by = None
+    try:
+        with zipfile.ZipFile(path) as archive:
+            lines = archive.read("events.jsonl").decode("utf-8", errors="replace").splitlines()
+    except (KeyError, OSError, zipfile.BadZipFile):
+        return None
+    for line in lines:
+        if '"run_closed"' not in line:
+            continue
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if event.get("type") == "run_closed" and isinstance(event.get("closed_by"), str):
+            closed_by = event["closed_by"]
+    return closed_by
 
 
 def _session(row: sqlite3.Row) -> StoredSession:

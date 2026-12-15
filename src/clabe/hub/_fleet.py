@@ -419,6 +419,7 @@ class Fleet:
         collects its reports and session archives if due."""
         status = RigStatus(id=rig.id, url=rig.url, seen_at=datetime.datetime.now(datetime.UTC))
         snapshot: Snapshot | None = None
+        exit_code: int | None = None  # of the run the daemon launched last, once its process is gone
         try:
             info = (await self._get(rig, "/api/daemon/info")).json()
             status.reachable = True
@@ -428,6 +429,8 @@ class Fleet:
             status.reports_waiting = int(info.get("reports_waiting") or 0)
             status.sessions_waiting = int(info.get("sessions_waiting") or 0)
             run = info.get("run") or {}
+            if run.get("status") == "exited" and isinstance(run.get("exit_code"), int):
+                exit_code = run["exit_code"]
             if status.status == "busy":
                 status.experiment, status.repository = run.get("experiment") or run.get("file"), run.get("repository")
                 if run.get("status") == "running":
@@ -450,7 +453,7 @@ class Fleet:
         if status.run_id is None and status.reachable and status.status == "busy" and previous is not None:
             status.run_id = previous.run_id  # served again in a moment (starting, or a poll that failed)
         self.status[rig.id] = status
-        await self._record(rig, previous, status, snapshot)
+        await self._record(rig, previous, status, snapshot, exit_code)
         now = time.monotonic()
         due = collect or now - self._collected_at.get(rig.id, -math.inf) >= self.settings.report_interval
         if self.reports is not None and status.reachable and status.reports_waiting and due:
@@ -462,10 +465,16 @@ class Fleet:
             await self.collect_sessions(rig)
 
     async def _record(
-        self, rig: RigConfig, previous: RigStatus | None, status: RigStatus, snapshot: "Snapshot | None"
+        self,
+        rig: RigConfig,
+        previous: RigStatus | None,
+        status: RigStatus,
+        snapshot: "Snapshot | None",
+        exit_code: int | None = None,
     ) -> None:
-        """Records in the sessions what this poll saw: the run's state; a run gone (its process ended, or another
-        run started); a rig that went offline during a run, or came back."""
+        """Records in the sessions what this poll saw: the run's state; a run gone (its process ended, with
+        ``exit_code`` when the daemon knows it, or another run started); a rig that went offline during a run, or
+        came back."""
         if self.sessions is None:
             return
         before = previous.run_id if previous is not None else None
@@ -479,7 +488,10 @@ class Fleet:
             elif status.reachable and previous is not None and not previous.reachable and status.run_id == before:
                 await asyncio.to_thread(self.sessions.mark, before, "online")
             elif status.reachable and status.run_id != before:
-                await asyncio.to_thread(self.sessions.mark, before, "ended", "its process is gone")
+                gone = status.status != "busy"  # not another run started: the daemon's last run is this one
+                code = exit_code if gone else None
+                detail = "its process is gone" + (f" (exit code {code})" if code is not None else "")
+                await asyncio.to_thread(self.sessions.mark, before, "ended", detail, exit_code=code)
         except sqlite3.Error:
             logger.exception("Could not record the session of %s", rig.id)
         if not status.reachable:

@@ -1118,7 +1118,7 @@
           },
           "status": {
             "default": "running",
-            "description": "running, completed, aborted or failed as the run reported it; stopped or crashed when it ended without an outcome; ended when its process is gone and its archive has not arrived",
+            "description": "running, completed, aborted or failed as the run reported it; stopped or crashed when it ended without an outcome; ended when its process is gone before the hub saw how it ended (and it did not exit with 0) and its archive has not arrived",
             "title": "Status",
             "type": "string"
           },
@@ -1815,7 +1815,7 @@
           },
           "status": {
             "default": "running",
-            "description": "running, completed, aborted or failed as the run reported it; stopped or crashed when it ended without an outcome; ended when its process is gone and its archive has not arrived",
+            "description": "running, completed, aborted or failed as the run reported it; stopped or crashed when it ended without an outcome; ended when its process is gone before the hub saw how it ended (and it did not exit with 0) and its archive has not arrived",
             "title": "Status",
             "type": "string"
           },
