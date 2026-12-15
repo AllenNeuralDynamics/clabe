@@ -24,3 +24,15 @@ h2 { margin: 0; font-size: var(--text-md); font-weight: 600; color: var(--text);
 .hint, .saved { margin: 0; font-size: var(--text-sm); color: var(--text-3); }
 .mono { font-family: var(--mono); color: var(--text-2); }
 .saved { font-size: var(--text-xs); }
+
+/* sections a page adds (the hub's notifications) look like the others */
+.settings:not(.compact) ::deep section {
+    display: flex; flex-direction: column; gap: var(--s2);
+    padding: var(--s4) var(--s5); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg);
+}
+.settings ::deep h2 { margin: 0; font-size: var(--text-md); font-weight: 600; color: var(--text); }
+.settings ::deep .hint { margin: 0; font-size: var(--text-sm); color: var(--text-3); }
+.settings ::deep .hint.warn { color: var(--warn); }
+.settings ::deep .check { display: inline-flex; align-items: center; gap: var(--s2); font-size: var(--text-sm); font-weight: 500; }
+.settings ::deep .notify-list { padding-left: var(--s5); display: flex; flex-direction: column; gap: 2px; }
+.settings ::deep select.inline { width: auto; height: 24px; padding: 0 22px 0 6px; font-size: var(--text-sm); }

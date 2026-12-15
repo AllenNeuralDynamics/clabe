@@ -1,6 +1,7 @@
-@* The hub's History tab: every session the hub has seen (what its polls saw, and the archive each rig sends when a
-   run ends), as a table (search, filters, sort, pages, delete), and a session's view. A session has its own
-   address: ?tab=history&session=<run id>. *@
+@* The hub's Sessions tab: the sessions running now, and every session the hub has seen (what
+   its polls saw, and the archive each rig sends when a run ends) as a table (search, filters, sort, pages, delete) or
+   as a day's timeline; and a session's view. Addresses: ?tab=sessions&session=<run id>, and &rig=, &subject=,
+   &experiment=, &view=timeline. *@
 @inject HubApi Hub
 @inject NavigationManager Navigation
 @implements IDisposable
@@ -9,7 +10,45 @@
 {
     <SessionView RunId="@_open" OnBack="CloseView" OnDeleted="Deleted" />
 }
-<div class="browser" hidden="@(_open is not null)">
+<div class="sessions-tab" hidden="@(_open is not null)">
+<div class="views" role="tablist" aria-label="Sessions as">
+    <button type="button" role="tab" aria-selected="@(_view == "table")" class="view @(_view == "table" ? "on" : "")" @onclick='() => SetView("table")'>
+        <HubIcon Name="list" Size="14" /> Table
+    </button>
+    <button type="button" role="tab" aria-selected="@(_view == "timeline")" class="view @(_view == "timeline" ? "on" : "")" @onclick='() => SetView("timeline")'>
+        <HubIcon Name="clock" Size="14" /> Timeline
+    </button>
+</div>
+@if (_view == "timeline")
+{
+    <FleetTimeline Rigs="Rigs" OnOpen="Open" />
+}
+else
+{
+@if (_query.Rig is not null || _query.Experiment is not null || _query.Subject is not null || Pattern)
+{
+    <div class="filtered" role="status">
+        <HubIcon Name="filter" Size="14" />
+        <span>@(_query.Problems ? "Sessions that did not complete" : "Sessions")@(_query.Rig is null ? "" : " on")</span>
+        @if (_query.Rig is { } filteredRig) { <strong class="mono">@RigNames.Of(filteredRig)</strong> }
+        @if (_query.Experiment is { } filteredExperiment) { <strong>@(filteredExperiment.Length > 0 ? filteredExperiment : "an unknown experiment")</strong> }
+        @if (_query.Step is { } filteredStep) { <span>stopped at</span><strong>@(filteredStep.Length > 0 ? filteredStep : "an unknown step")</strong> }
+        @if (_query.Subject is { } filteredSubject) { <span>subject</span><strong class="mono">@filteredSubject</strong> }
+        @if (_query.Since is { } filteredSince) { <span>since @ReportTime.Ago(filteredSince)</span> }
+        <span class="grow"></span>
+        @if (Pattern && _query.Rig is { } patternRig)
+        {
+            <button type="button" class="ghost sm" @onclick="() => FilterTo(patternRig, null)">All of @RigNames.Of(patternRig)</button>
+        }
+        <button type="button" class="ghost sm" @onclick="ClearFilters">Show all sessions</button>
+    </div>
+}
+@if (!Pattern)
+{
+    <LiveSessions Rigs="Rigs" Compact="true" Rig="@_query.Rig" />
+}
+
+<div class="browser">
     <div class="toolbar">
         <ReportSearchBox Value="@_query.Q" ValueChanged="Search" Placeholder="Search sessions (run, rig, subject, experimenter…)" Wide="true"
                          Count="@(_page is null || string.IsNullOrEmpty(_query.Q) ? null : (int)_page.Total)" Unit="sessions" />
@@ -17,14 +56,14 @@
             <option value="">All rigs</option>
             @foreach (var rig in RigIds())
             {
-                <option value="@rig">@rig</option>
+                <option value="@rig" selected="@string.Equals(rig, _query.Rig, StringComparison.OrdinalIgnoreCase)">@RigNames.Of(rig)</option>
             }
         </select>
         <select class="filter" aria-label="Experiment" value="@(_query.Experiment ?? "")" @onchange="e => Filter(experiment: e.Value?.ToString())">
             <option value="">All experiments</option>
             @foreach (var experiment in _experiments.Order())
             {
-                <option value="@experiment">@experiment</option>
+                <option value="@experiment" selected="@(experiment == _query.Experiment)">@experiment</option>
             }
         </select>
         <select class="filter" aria-label="Status" value="@(_query.Status ?? "")" @onchange="e => Filter(status: e.Value?.ToString())">
@@ -34,6 +73,12 @@
                 <option value="@status" title="@SessionText.StatusHint(status)">@status</option>
             }
         </select>
+        @if (_query.Subject is { } subject)
+        {
+            <span class="filter-chip">Subject <strong>@subject</strong>
+                <button type="button" class="ghost icon xs" aria-label="Any subject" @onclick='() => Filter(subject: "")'><HubIcon Name="x" Size="12" /></button>
+            </span>
+        }
         <span class="grow"></span>
         @if (_usage is { } usage)
         {
@@ -50,6 +95,35 @@
     @if (_error is not null && !HubUnreachable)
     {
         <div class="alert error" role="alert"><span>@_error</span><span class="grow"></span><button type="button" class="ghost sm" @onclick="() => _error = null">Dismiss</button></div>
+    }
+
+    @if (_page is not null && Counts.Count > 0)
+    {
+        <div class="summary-bar small">
+            @if (RigSummary is { } rig)
+            {
+                <span class="drill"><span class="rig">@rig.Name</span>@rig.Detail</span>
+            }
+            else if (_query.Subject is { } shownSubject)
+            {
+                <span class="drill">Subject <strong>@shownSubject</strong></span>
+            }
+            <button type="button" class="count @(_query.Status is null ? "on" : "")" @onclick='() => Filter(status: "")'>
+                All <strong>@Counts.Values.Sum()</strong>
+            </button>
+            @foreach (var (status, n) in Counts.OrderByDescending(c => c.Value))
+            {
+                <button type="button" class="count @(_query.Status == status ? "on" : "")" title="@SessionText.StatusHint(status)"
+                        @onclick="() => Filter(status: _query.Status == status ? string.Empty : status)">
+                    <i class="dot @SessionText.StatusClass(status)"></i>@status <strong>@n</strong>
+                </button>
+            }
+            @if (!_query.Problems && CompletedShare is { } share)
+            {
+                <span class="grow"></span>
+                <span class="subtle" title="Of the sessions that ended (running ones aside)">@share completed</span>
+            }
+        </div>
     }
 
     <div class="reports-card">
@@ -118,10 +192,28 @@
                                     <input type="checkbox" aria-label="Select" checked="@selected" @onchange="e => Select(id, e.Value is true)" />
                                 </td>
                                 <td class="c-when" title="@(seen is { } s ? ReportTime.Exact(s) : "")">@(seen is { } t ? ReportTime.Ago(t) : "—")</td>
-                                <td class="c-rig"><span class="rig">@(session.RigId ?? session.Hostname ?? "—")</span></td>
+                                <td class="c-rig" @onclick:stopPropagation="true">
+                                    @if (session.RigId is { } rigId)
+                                    {
+                                        <button type="button" class="cell-link rig" title="Only @rigId's sessions" @onclick="() => FilterTo(rigId, null)">@RigName(rigId)</button>
+                                    }
+                                    else
+                                    {
+                                        <span class="rig">@(session.Hostname ?? "—")</span>
+                                    }
+                                </td>
                                 <td class="c-state"><span class="chip @SessionText.StatusClass(session.Status)" title="@(session.Reason ?? SessionText.StatusHint(session.Status))">@session.Status</span></td>
                                 <td class="c-exp truncate" title="@session.Experiment">@session.Experiment</td>
-                                <td class="c-subject truncate">@(session.Subject ?? "—")</td>
+                                <td class="c-subject truncate" @onclick:stopPropagation="true">
+                                    @if (session.Subject is { } subjectId)
+                                    {
+                                        <button type="button" class="cell-link" title="Only @subjectId's sessions" @onclick="() => Filter(subject: subjectId)">@subjectId</button>
+                                    }
+                                    else
+                                    {
+                                        <span>—</span>
+                                    }
+                                </td>
                                 <td class="c-person truncate" title="@SessionText.People(session)">@SessionText.People(session)</td>
                                 <td class="c-step truncate" title="@session.CurrentStep">@(session.CurrentStep ?? "—")</td>
                                 <td class="c-len tabular">@SessionText.Length(session)</td>
@@ -159,6 +251,8 @@
             </footer>
         }
     </div>
+</div>
+}
 </div>
 
 @if (_confirm)
@@ -208,22 +302,80 @@
     private string? _open;
     private Timer? _timer;
     private int _version;
+    private string _view = "table";
 
-    private bool Filtered => !string.IsNullOrEmpty(_query.Q) || _query.Rig is not null || _query.Experiment is not null || _query.Status is not null;
+    /// <summary>A rig's name on the page (its comp_id, else its hostname), from its id in the hub.</summary>
+    private static string RigName(string rigId) => RigNames.Of(rigId);
+
+    private bool Filtered => !string.IsNullOrEmpty(_query.Q) || _query.Rig is not null || _query.Experiment is not null || _query.Status is not null || _query.Subject is not null;
+
+    /// <summary>How many sessions match every filter but the status, by status.</summary>
+    private Dictionary<string, long> Counts =>
+        _page?.Counts?.Where(c => c.Value is not null).ToDictionary(c => c.Key, c => (long)c.Value!) ?? [];
+
+    /// <summary>Of the sessions that ended, the share that completed ("87%").</summary>
+    private string? CompletedShare
+    {
+        get
+        {
+            var ended = Counts.Where(c => c.Key != "running").Sum(c => c.Value);
+            return ended == 0 ? null : $"{100.0 * Counts.GetValueOrDefault("completed") / ended:0}%";
+        }
+    }
+
+    /// <summary>The rig the table is filtered to: its name, and what it is now.</summary>
+    private (string Name, string Detail)? RigSummary
+    {
+        get
+        {
+            if (_query.Rig is not { } id)
+            {
+                return null;
+            }
+            var rig = Rigs?.FirstOrDefault(r => r.Id == id);
+            if (rig is null)
+            {
+                return (id, "");
+            }
+            var parts = new List<string> { HubRigCard.StatusChip(rig).Text };
+            if (rig.ClabeVersion is { } v)
+            {
+                parts.Add($"clabe {v}");
+            }
+            return (HubRigCard.DisplayName(rig), " " + string.Join(" · ", parts));
+        }
+    }
+
+
     private bool AllSelected => _page is { Items.Count: > 0 } && _page.Items.All(s => _selected.Contains(s.RunId));
 
     protected override async Task OnInitializedAsync()
     {
-        var linked = System.Web.HttpUtility.ParseQueryString(new Uri(Navigation.Uri).Query)["session"];
-        if (!string.IsNullOrEmpty(linked))
+        RigNames.Changed += OnNames;
+        var address = System.Web.HttpUtility.ParseQueryString(new Uri(Navigation.Uri).Query);
+        var problems = address["problems"] is "1" or "true";
+        static string? Known(string? value, bool problems) =>
+            value is null ? null : value.Length > 0 ? value : problems ? "" : null;
+        if (address["session"] is { Length: > 0 } linked)
         {
             _open = linked;
         }
+        _view = address["view"] == "timeline" ? "timeline" : "table";
+        _query = _query with
+        {
+            Rig = address["rig"] is { Length: > 0 } rig ? rig : null,
+            Subject = address["subject"] is { Length: > 0 } subject ? subject : null,
+            // empty in a problem group's link: the sessions without one
+            Experiment = Known(address["experiment"], problems),
+            Step = Known(address["step"], problems),
+            Problems = problems,
+            Since = DateTimeOffset.TryParse(address["since"], out var since) ? since : null,
+        };
         await Load();
         // sessions change as the hub polls: refresh quietly while the table is on screen
         _timer = new Timer(_ => InvokeAsync(async () =>
         {
-            if (_open is null && !_confirm && !_loading)
+            if (_open is null && !_confirm && !_loading && _view == "table")
             {
                 await Reload(quiet: true);
                 StateHasChanged();
@@ -232,7 +384,7 @@
     }
 
     private IEnumerable<string> RigIds() =>
-        (Rigs ?? []).Select(r => r.Id).Concat(_rigsSeen).Distinct().Order(StringComparer.OrdinalIgnoreCase);
+        (Rigs ?? []).Select(r => r.Id).Concat(_rigsSeen).Concat(_query.Rig is { } shown ? [shown] : []).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase);
 
     private static string Limits(SessionUsage usage)
     {
@@ -242,6 +394,24 @@
     }
 
     private async Task Load() => await Reload(quiet: false);
+
+    private void SetView(string view)
+    {
+        _view = view;
+        SetAddress(_open);
+    }
+
+    /// <summary>Only the sessions of a rig (and an experiment), whatever their status: from "Needs a look" or a rig's
+    /// cell.</summary>
+    private async Task FilterTo(string? rig, string? experiment)
+    {
+        _query = _query with
+        {
+            Rig = rig, Experiment = experiment, Step = null, Problems = false, Since = null, Status = null, Offset = 0,
+        };
+        SetAddress(null);
+        await Load();
+    }
 
     private async Task Reload(bool quiet)
     {
@@ -309,7 +479,7 @@
         await Load();
     }
 
-    private async Task Filter(string? rig = null, string? experiment = null, string? status = null)
+    private async Task Filter(string? rig = null, string? experiment = null, string? status = null, string? subject = null)
     {
         static string? Value(string? value, string? current) => value is null ? current : value.Length == 0 ? null : value;
         _query = _query with
@@ -317,14 +487,28 @@
             Rig = Value(rig, _query.Rig),
             Experiment = Value(experiment, _query.Experiment),
             Status = Value(status, _query.Status),
+            Subject = Value(subject, _query.Subject),
             Offset = 0,
         };
+        if (rig is not null || experiment is not null)
+        {
+            // another rig or experiment than a Needs a look pattern's: its sessions, not the pattern's
+            _query = _query with { Step = null, Problems = false, Since = null };
+        }
+        if (rig is not null || experiment is not null || subject is not null)
+        {
+            SetAddress(null);
+        }
         await Load();
     }
+
+    /// <summary>Opened on a Needs a look pattern: its step, only what did not complete, in its window.</summary>
+    private bool Pattern => _query.Step is not null || _query.Problems || _query.Since is not null;
 
     private async Task ClearFilters()
     {
         _query = new SessionQuery { Sort = _query.Sort, Descending = _query.Descending, Limit = _query.Limit };
+        SetAddress(null);
         await Load();
     }
 
@@ -387,20 +571,38 @@
         }
     }
 
-    /// <summary>Keeps the open session in the address (?tab=history&amp;session=id), so the address can be shared.</summary>
+    /// <summary>Keeps the open session, the view and the rig and subject filters in the address
+    /// (?tab=sessions&amp;session=id&amp;view=timeline&amp;rig=…&amp;subject=…), so it can be shared.</summary>
     private void SetAddress(string? runId)
     {
         var uri = new Uri(Navigation.Uri);
         var query = System.Web.HttpUtility.ParseQueryString(uri.Query);
-        query["tab"] = "history";
-        if (runId is null)
+        query["tab"] = "sessions";
+        void Set(string name, string? value)
         {
-            query.Remove("session");
+            if (string.IsNullOrEmpty(value))
+            {
+                query.Remove(name);
+            }
+            else
+            {
+                query[name] = value;
+            }
         }
+        Set("session", runId);
+        Set("view", _view == "timeline" ? "timeline" : null);
+        Set("rig", _query.Rig);
+        Set("subject", _query.Subject);
+        if (_query.Problems && _query.Experiment is "")
+            query["experiment"] = "";
         else
-        {
-            query["session"] = runId;
-        }
+            Set("experiment", _query.Experiment);
+        if (_query.Step is not null)
+            query["step"] = _query.Step;
+        else
+            query.Remove("step");
+        Set("problems", _query.Problems ? "1" : null);
+        Set("since", _query.Since?.ToString("o"));
         Navigation.NavigateTo(uri.GetLeftPart(UriPartial.Path) + "?" + query, replace: true);
     }
 
@@ -434,5 +636,11 @@
         await Load();
     }
 
-    public void Dispose() => _timer?.Dispose();
+    public void Dispose()
+    {
+        RigNames.Changed -= OnNames;
+        _timer?.Dispose();
+    }
+
+    private void OnNames() => _ = InvokeAsync(StateHasChanged);
 }

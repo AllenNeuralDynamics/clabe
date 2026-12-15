@@ -15,7 +15,15 @@ from ..daemon._sessions import RUN_ID_PATTERN
 from ._fleet import Fleet
 from ._report_api import DeleteResult, _file_text
 from ._reports import ZipEntry, zip_entries
-from ._sessions import SessionDetail, SessionPage, SessionSort, SessionStore, StoredSession
+from ._sessions import (
+    Problems,
+    SessionActivity,
+    SessionDetail,
+    SessionPage,
+    SessionSort,
+    SessionStore,
+    StoredSession,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -66,9 +74,13 @@ def session_routes(api: APIRouter, fleet: Fleet) -> None:
     @api.get("/sessions", response_model=SessionPage)
     def sessions(
         rig: Annotated[str | None, Query(description="Only on this rig")] = None,
-        experiment: Annotated[str | None, Query(description="Only of this experiment")] = None,
+        experiment: Annotated[str | None, Query(description="Only of this experiment (empty: without one)")] = None,
         subject: Annotated[str | None, Query(description="Only of this subject")] = None,
         status: Annotated[str | None, Query(description="Only with this status")] = None,
+        step: Annotated[str | None, Query(description="Only those last at this step (empty: without one)")] = None,
+        problems: Annotated[
+            bool, Query(description="Only those that did not complete (as in /sessions/problems)")
+        ] = False,
         since: Annotated[datetime.datetime | None, Query(description="Only last seen at or after")] = None,
         until: Annotated[datetime.datetime | None, Query(description="Only last seen before")] = None,
         q: Annotated[str | None, Query(description="Text found (any case) in its run id, rig, names")] = None,
@@ -84,6 +96,8 @@ def session_routes(api: APIRouter, fleet: Fleet) -> None:
             experiment=experiment,
             subject=subject,
             status=status,
+            step=step,
+            problems=problems,
             since=since,
             until=until,
             q=q,
@@ -104,6 +118,8 @@ def session_routes(api: APIRouter, fleet: Fleet) -> None:
             retention_days=fleet.settings.session_retention_days,
             max_bytes=int(gb * 1024**3) if gb is not None else None,
         )
+
+    _insight_routes(api, store)
 
     @api.get("/sessions/{run_id}", response_model=SessionDetail)
     def session(run_id: _RunId) -> SessionDetail:
@@ -149,3 +165,32 @@ def _archive_routes(api: APIRouter, store: Callable[[], SessionStore], archive: 
     def file(run_id: _RunId, path: str) -> PlainTextResponse:
         """A file of a session's archive, as text; 413 beyond 20 MB."""
         return _file_text(archive(run_id), path)
+
+
+def _aware(value: datetime.datetime) -> datetime.datetime:
+    """``value`` in UTC (a time without an offset is taken as UTC)."""
+    return (value if value.tzinfo else value.replace(tzinfo=datetime.UTC)).astimezone(datetime.UTC)
+
+
+def _insight_routes(api: APIRouter, store: Callable[[], SessionStore]) -> None:
+    """The routes looking across sessions: the fleet's activity in time, and what went wrong."""
+
+    @api.get("/sessions/activity", response_model=list[SessionActivity])
+    def activity(
+        since: Annotated[datetime.datetime, Query(description="From when")],
+        until: Annotated[datetime.datetime | None, Query(description="Until when (now when omitted)")] = None,
+    ) -> list[SessionActivity]:
+        """The sessions that went on in a window, by rig: when each started and stopped, and the stretches it spent
+        running, waiting on a prompt, closing or offline (for a timeline of the fleet)."""
+        since, end = _aware(since), _aware(until or datetime.datetime.now(datetime.UTC))
+        if end - since > datetime.timedelta(days=31):
+            raise HTTPException(status_code=422, detail="Ask for at most 31 days at a time.")
+        return store().activity(since, end)
+
+    @api.get("/sessions/problems", response_model=Problems)
+    def problems(
+        since: Annotated[datetime.datetime | None, Query(description="From when (a week ago when omitted)")] = None,
+    ) -> Problems:
+        """The sessions that did not complete, grouped by rig, experiment and the step they stopped at (where it
+        repeats shows first), and the rigs whose latest sessions all did not complete."""
+        return store().problems(since or datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=7))

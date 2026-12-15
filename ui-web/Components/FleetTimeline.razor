@@ -1,0 +1,295 @@
+@* A day of the fleet: one row per rig, each session a bar from its start to its end, coloured by how it ended, with the
+   stretches it waited on a prompt (and its rig was offline) marked on it. A bar opens the session. *@
+@inject HubApi Hub
+@implements IDisposable
+
+<div class="timeline-view">
+    <div class="toolbar">
+        <div class="day-nav" role="group" aria-label="Day">
+            <button type="button" class="ghost icon sm" aria-label="The day before" @onclick="() => Move(-1)"><HubIcon Name="left" Size="15" /></button>
+            <span class="day">@DayLabel</span>
+            <button type="button" class="ghost icon sm" aria-label="The day after" disabled="@IsToday" @onclick="() => Move(1)"><HubIcon Name="right" Size="15" /></button>
+            @if (!IsToday)
+            {
+                <button type="button" class="sm" @onclick="Today">Today</button>
+            }
+        </div>
+        <span class="grow"></span>
+        <span class="legend small">
+            <span><i class="sw completed"></i>completed</span>
+            <span><i class="sw failed"></i>failed, aborted</span>
+            <span><i class="sw ended"></i>ended (outcome unknown)</span>
+            <span><i class="sw running"></i>running</span>
+            <span><i class="sw waiting"></i>waiting on a prompt</span>
+            <span><i class="sw offline"></i>rig offline</span>
+        </span>
+        <button type="button" class="ghost icon sm" aria-label="Refresh" title="Refresh" @onclick="Load"><HubIcon Name="refresh" Size="15" /></button>
+    </div>
+
+    @if (Summary is { } summary)
+    {
+        <div class="day-summary small">
+            <span><strong>@summary.Sessions</strong> session@(summary.Sessions == 1 ? "" : "s") on <strong>@summary.Rigs</strong> rig@(summary.Rigs == 1 ? "" : "s")</span>
+            <span>@summary.Completed completed</span>
+            @if (summary.Problems > 0)
+            {
+                <span class="bad">@summary.Problems did not complete</span>
+            }
+            <span title="Time runs spent waiting for someone to answer a prompt">@ReportTime.Duration(summary.Waiting) waiting on prompts</span>
+            @if (summary.LongestWait is { } longest)
+            {
+                <span title="The longest a prompt waited">longest wait @ReportTime.Duration(longest)</span>
+            }
+        </div>
+    }
+
+    <div class="reports-card">
+        @if (_activity is null && _error is not null)
+        {
+            <div class="state subtle">@_error <button type="button" class="sm" @onclick="Load">Try again</button></div>
+        }
+        else if (_activity is null)
+        {
+            <div class="state subtle"><span class="spinner"></span> Loading the day…</div>
+        }
+        else if (Rows.Count == 0)
+        {
+            <div class="state empty">
+                <div class="empty-icon"><HubIcon Name="clock" Size="22" /></div>
+                <h3>No session @(IsToday ? "so far today" : "that day")</h3>
+                <p class="muted">Each rig's sessions show here as bars across the day.</p>
+            </div>
+        }
+        else
+        {
+            var (from, to) = Window;
+            var hours = (int)Math.Round((to - from).TotalHours);
+            <div class="scroll">
+                <div class="gantt" style="--hours: @hours">
+                    <div class="g-head">
+                        <div class="g-label"></div>
+                        <div class="g-track">
+                            @for (var h = 0; h <= hours; h++)
+                            {
+                                <span class="tick" style="left: @Pct(h / (double)hours)%">@ReportTime.Local(from.AddHours(h)).ToString("HH:mm")</span>
+                            }
+                        </div>
+                    </div>
+                    @foreach (var row in Rows)
+                    {
+                        <div class="g-row" @key="row.RigId">
+                            <div class="g-label">
+                                <span class="rig" title="@row.RigId">@row.Name</span>
+                                <span class="subtle tiny">@row.Sessions.Count</span>
+                            </div>
+                            <div class="g-track">
+                                @for (var h = 1; h < hours; h++)
+                                {
+                                    <span class="grid-line" style="left: @Pct(h / (double)hours)%"></span>
+                                }
+                                @if (IsToday && DateTimeOffset.UtcNow < to)
+                                {
+                                    <span class="now-line" style="left: @Pct(Position(DateTimeOffset.UtcNow))%"></span>
+                                }
+                                @foreach (var s in row.Sessions)
+                                {
+                                    var start = Clip(s.Start);
+                                    var end = Clip(s.End);
+                                    var width = Math.Max(Position(end) - Position(start), 0.004);
+                                    <button type="button" class="bar @BarClass(s)" @key="s.RunId"
+                                            style="left: @Pct(Position(start))%; width: @Pct(width)%"
+                                            title="@Tooltip(s)" aria-label="@Tooltip(s)" @onclick="() => OnOpen.InvokeAsync(s.RunId)">
+                                        @foreach (var seg in (s.Segments ?? []).Where(g => g.State is "waiting" or "offline"))
+                                        {
+                                            var a = Clip(seg.Start);
+                                            var b = Clip(seg.End);
+                                            if (b <= a || end <= start)
+                                            {
+                                                continue;
+                                            }
+                                            var span = (end - start).TotalSeconds;
+                                            <span class="seg @seg.State"
+                                                  style="left: @Pct((a - start).TotalSeconds / span)%; width: @Pct(Math.Max((b - a).TotalSeconds / span, 0.01))%"></span>
+                                        }
+                                        @if (width > 0.06)
+                                        {
+                                            <span class="bar-text">@(s.Subject ?? s.Experiment)</span>
+                                        }
+                                    </button>
+                                }
+                            </div>
+                        </div>
+                    }
+                </div>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    /// <summary>The fleet's rigs, for their names.</summary>
+    [Parameter] public List<RigStatus>? Rigs { get; set; }
+    /// <summary>Opens a session (its run id).</summary>
+    [Parameter] public EventCallback<string> OnOpen { get; set; }
+
+    private DateTimeOffset _day;  // the day's start, in the zone shown
+    private List<SessionActivity>? _activity;
+    private string? _error;
+    private Timer? _timer;
+    private int _version;
+
+    private sealed record Row(string RigId, string Name, List<SessionActivity> Sessions);
+    private sealed record DaySummary(int Sessions, int Rigs, int Completed, int Problems, TimeSpan Waiting, TimeSpan? LongestWait);
+
+    protected override async Task OnInitializedAsync()
+    {
+        RigNames.Changed += OnNames;
+        _day = StartOfDay(DateTimeOffset.UtcNow);
+        await Load();
+        _timer = new Timer(_ => InvokeAsync(async () =>
+        {
+            if (IsToday)
+            {
+                await Load();
+                StateHasChanged();
+            }
+        }), null, 30000, 30000);
+    }
+
+    private static DateTimeOffset StartOfDay(DateTimeOffset time)
+    {
+        var local = ReportTime.Local(time);
+        return new DateTimeOffset(local.Date, local.Offset);
+    }
+
+    private bool IsToday => _day == StartOfDay(DateTimeOffset.UtcNow);
+
+    private string DayLabel => IsToday ? $"Today, {_day:ddd MMM d}"
+        : _day.ToString("dddd MMM d, yyyy", System.Globalization.CultureInfo.InvariantCulture);
+
+    private async Task Move(int days)
+    {
+        _day = StartOfDay(_day.AddDays(days).AddHours(12));  // noon: a day of 23 or 25 hours still lands on that day
+        _activity = null;
+        await Load();
+    }
+
+    private async Task Today()
+    {
+        _day = StartOfDay(DateTimeOffset.UtcNow);
+        _activity = null;
+        await Load();
+    }
+
+    private async Task Load()
+    {
+        var version = ++_version;
+        try
+        {
+            var found = await Hub.ActivityAsync(_day, _day.AddDays(1));
+            if (version == _version)
+            {
+                (_activity, _error) = (found, null);
+            }
+        }
+        catch (HttpRequestException exc)
+        {
+            _error = exc.StatusCode is null ? "The hub is not answering (stopped?)." : exc.Message;
+        }
+    }
+
+    /// <summary>The hours shown: from the first session's hour to the last one's (at least 6 hours, within the day).</summary>
+    private (DateTimeOffset From, DateTimeOffset To) Window
+    {
+        get
+        {
+            var dayEnd = _day.AddDays(1);
+            if (_activity is not { Count: > 0 })
+            {
+                return (_day.AddHours(8), _day.AddHours(18));
+            }
+            var first = _activity.Min(a => a.Start < _day ? _day : a.Start);
+            var last = _activity.Max(a => a.End > dayEnd ? dayEnd : a.End);
+            var from = _day.AddHours(Math.Floor((first - _day).TotalHours));
+            var to = _day.AddHours(Math.Ceiling((last - _day).TotalHours));
+            if (IsToday)
+            {
+                to = _day.AddHours(Math.Min(24, Math.Ceiling((DateTimeOffset.UtcNow - _day).TotalHours) + 1));  // an hour past now
+            }
+            if ((to - from).TotalHours < 6)
+            {
+                from = to.AddHours(-6) >= _day ? to.AddHours(-6) : _day;  // earlier hours, rather than ones to come
+                to = from.AddHours(6) <= dayEnd ? (to > from.AddHours(6) ? to : from.AddHours(6)) : dayEnd;
+            }
+            return (from, to);
+        }
+    }
+
+    private DateTimeOffset Clip(DateTimeOffset time)
+    {
+        var (from, to) = Window;
+        return time < from ? from : time > to ? to : time;
+    }
+
+    private double Position(DateTimeOffset time)
+    {
+        var (from, to) = Window;
+        return (time - from).TotalSeconds / (to - from).TotalSeconds;
+    }
+
+    private static string Pct(double fraction) =>
+        (fraction * 100).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+
+    private List<Row> Rows => (_activity ?? [])
+        .GroupBy(a => a.RigId ?? "—")
+        .Select(g => new Row(g.Key, NameOf(g.Key), g.OrderBy(a => a.Start).ToList()))
+        .OrderBy(r => r.Name, NaturalOrder.Instance)
+        .ToList();
+
+    private static string NameOf(string rigId) => RigNames.Of(rigId);
+
+    private DaySummary? Summary
+    {
+        get
+        {
+            if (_activity is not { Count: > 0 } sessions)
+            {
+                return null;
+            }
+            var waits = sessions.SelectMany(s => s.Segments ?? []).Where(g => g.State == "waiting").Select(g => g.End - g.Start).ToList();
+            return new DaySummary(
+                sessions.Count,
+                sessions.Select(s => s.RigId).Distinct().Count(),
+                sessions.Count(s => s.Status == "completed"),
+                sessions.Count(s => s.Status is "failed" or "aborted" or "crashed" or "stopped" or "ended"),
+                waits.Aggregate(TimeSpan.Zero, (a, b) => a + b),
+                waits.Count > 0 ? waits.Max() : null);
+        }
+    }
+
+    private static string BarClass(SessionActivity s) => s.Live ? "running live" : s.Status switch
+    {
+        "completed" => "completed",
+        "failed" or "aborted" or "crashed" or "stopped" => "failed",
+        "running" => "running stale",
+        _ => "ended",
+    };
+
+    private static string Tooltip(SessionActivity s)
+    {
+        var who = string.Join(" · ", new[] { s.Subject, s.Experiment }.Where(v => !string.IsNullOrEmpty(v)));
+        var when = $"{ReportTime.Local(s.Start):HH:mm}–{(s.Live ? "now" : ReportTime.Local(s.End).ToString("HH:mm"))}";
+        var waited = (s.Segments ?? []).Where(g => g.State == "waiting").Aggregate(TimeSpan.Zero, (a, g) => a + (g.End - g.Start));
+        var status = s.Live ? "running" : s.Status;
+        return $"{who} · {when} ({ReportTime.Duration(s.End - s.Start)}) · {status}"
+            + (waited > TimeSpan.FromSeconds(30) ? $" · waited {ReportTime.Duration(waited)} on prompts" : "");
+    }
+
+    public void Dispose()
+    {
+        RigNames.Changed -= OnNames;
+        _timer?.Dispose();
+    }
+
+    private void OnNames() => _ = InvokeAsync(StateHasChanged);
+}

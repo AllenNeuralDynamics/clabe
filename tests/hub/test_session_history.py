@@ -239,3 +239,98 @@ def test_a_session_kept_by_a_report_survives_its_retention(tmp_path: Path):
     shutil.rmtree(tmp_path / "rep")
     store.close()
     reports.close()
+
+
+class _Clock:
+    """A clock the store reads (``_now``), moved by hand."""
+
+    def __init__(self) -> None:
+        self.now = datetime.datetime.now(datetime.UTC) - datetime.timedelta(hours=2)
+
+    def __call__(self) -> datetime.datetime:
+        return self.now
+
+    def advance(self, minutes: float) -> None:
+        self.now += datetime.timedelta(minutes=minutes)
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    clock = _Clock()
+    monkeypatch.setattr("clabe.hub._sessions._now", clock)
+    return clock
+
+
+def test_the_page_counts_the_matches_by_status(store: SessionStore, tmp_path: Path):
+    store.add_archive("rig-3", _archive(tmp_path, "r1", "failed"))
+    store.add_archive("rig-3", _archive(tmp_path, "r2"))
+    store.add_archive("rig-4", _archive(tmp_path, "r3"))
+    assert store.query().counts == {"failed": 1, "completed": 2}
+    assert store.query(rig="rig-3").counts == {"failed": 1, "completed": 1}
+    filtered = store.query(rig="rig-3", status="failed")  # the counts stay those of every status
+    assert filtered.total == 1 and filtered.counts == {"failed": 1, "completed": 1}
+
+
+def test_activity_lays_sessions_out_in_time(store: SessionStore, clock: _Clock):
+    began = clock.now
+    store.observe("rig-3", _snapshot("r1"))
+    clock.advance(10)
+    store.observe("rig-3", _snapshot("r1", "waiting", "a", "Subject?"))
+    clock.advance(5)
+    store.observe("rig-3", _snapshot("r1", "running", "b"))
+    clock.advance(20)
+    store.mark("r1", "ended", "its process is gone")
+    found = store.activity(began - datetime.timedelta(hours=1), clock.now)
+    assert [a.run_id for a in found] == ["r1"] and not found[0].live
+    spans = [(s.state, round((s.end - s.start).total_seconds() / 60)) for s in found[0].segments]
+    assert spans == [("running", 10), ("waiting", 5), ("running", 20)]
+    assert found[0].segments[1].detail == "Subject?"
+    assert store.activity(clock.now + datetime.timedelta(hours=1), clock.now + datetime.timedelta(hours=2)) == []
+
+
+def test_problems_group_where_failures_repeat_and_find_failing_rigs(store: SessionStore, clock: _Clock):
+    def session(run_id: str, rig: str, step: str, end: str | None, code: int | None = None) -> None:
+        store.observe(rig, _snapshot(run_id, step=step))
+        clock.advance(1)
+        if end == "ended":
+            store.mark(run_id, "ended", "its process is gone", exit_code=code)
+        elif end is not None:
+            store._upsert(run_id, {"status": end, "reason": f"{step} broke"})
+        clock.advance(1)
+
+    session("ok1", "rig-3", "qc", "ended", 0)  # completed
+    session("m1", "rig-3", "mappers", "failed")
+    session("m2", "rig-3", "mappers", "failed")
+    session("m3", "rig-3", "mappers", "ended", -1)
+    session("q1", "rig-4", "qc", "aborted")
+    session("ok2", "rig-4", "qc", "ended", 0)
+    found = store.problems(clock.now - datetime.timedelta(hours=1))
+    top = found.groups[0]
+    assert (top.rig_id, top.step, top.count, top.statuses) == ("rig-3", "mappers", 3, {"failed": 2, "ended": 1})
+    assert top.run_ids == ["m3", "m2", "m1"] and top.reasons == ["mappers broke"]
+    assert [(s.rig_id, s.in_a_row) for s in found.streaks] == [("rig-3", 3)]  # rig-4 completed its latest
+    assert found.streaks[0].last_completed_at is not None
+    # a group's sessions, and only those: same rig, experiment and step, did not complete, in the same window
+    page = store.query(rig=top.rig_id, experiment=top.experiment, step=top.step, problems=True, since=found.since)
+    assert [s.run_id for s in page.items] == top.run_ids and page.counts == top.statuses
+    # a group whose step is not known: only its own sessions, not the rig's other failures
+    store.observe("rig-3", _snapshot("u1", step=None))
+    store._upsert("u1", {"status": "failed"})
+    unknown = next(g for g in store.problems(found.since).groups if g.step is None)
+    page = store.query(rig="rig-3", experiment=unknown.experiment, step="", problems=True, since=found.since)
+    assert [s.run_id for s in page.items] == unknown.run_ids == ["u1"]
+
+
+def test_the_hub_api_serves_activity_and_problems(tmp_path: Path):
+    store = SessionStore(tmp_path / "hub-data")
+    store.observe("rig-3", _snapshot("r1"))
+    hub = TestClient(create_hub_app(Fleet(HubSettings(data_dir=tmp_path), sessions=store), static_dir=None, poll=False))
+    since = (datetime.datetime.now(datetime.UTC) - datetime.timedelta(hours=1)).isoformat()
+    activity = hub.get("/api/hub/sessions/activity", params={"since": since}).json()
+    assert [a["run_id"] for a in activity] == ["r1"] and activity[0]["live"]
+    assert hub.get("/api/hub/sessions/problems").json()["groups"] == []
+    too_long = (datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=40)).isoformat()
+    assert hub.get("/api/hub/sessions/activity", params={"since": too_long}).status_code == 422
+    naive = (datetime.datetime.now(datetime.UTC) - datetime.timedelta(hours=1)).replace(tzinfo=None).isoformat()
+    assert [a["run_id"] for a in hub.get("/api/hub/sessions/activity", params={"since": naive}).json()] == ["r1"]
+    store.close()

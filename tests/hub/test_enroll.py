@@ -347,16 +347,22 @@ def test_the_page_groups_excludes_removes_and_sets_tokens(tmp_path: Path):
             page.get_by_text("removed BEH.B-Box1").wait_for()
             page.get_by_role("article", name="BEH.B-Box1").wait_for(state="detached")
 
-            page.get_by_role("button", name="Token of NP.1-Acq").click()
+            page.get_by_role("button", name="More for NP.1-Acq").click()
+            page.get_by_role("menuitem", name="Enter token…").click()
             page.get_by_label("New token of NP.1-Acq").fill("np-own-token")
             page.get_by_role("button", name="Save").click()
-            page.get_by_role("button", name="Token of NP.1-Acq").filter(has_text="Token set").wait_for()
+            page.get_by_label("New token of NP.1-Acq").wait_for(state="detached")
+            page.get_by_role("button", name="More for NP.1-Acq").click()
+            page.get_by_role("menuitem", name="Change token…").wait_for()
+            page.locator(".menu-backdrop").click()
 
-            page.get_by_role("button", name="Remove old-rig").click()
+            page.get_by_role("button", name="More for old-rig").click()
+            page.get_by_role("menuitem", name="Remove from hub…").click()
             page.get_by_role("button", name="Remove", exact=True).click()
             page.get_by_role("article", name="old-rig").wait_for(state="detached")
 
-            page.get_by_role("button", name="Remove live-rig").click()  # a rig that answers can be removed too
+            page.get_by_role("button", name="More for live-rig").click()  # a rig that answers can be removed too
+            page.get_by_role("menuitem", name="Remove from hub…").click()
             page.get_by_role("button", name="Remove and exclude").click()
             page.get_by_role("article", name="live-rig").wait_for(state="detached")
             browser.close()

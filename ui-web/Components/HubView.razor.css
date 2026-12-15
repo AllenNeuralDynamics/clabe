@@ -84,3 +84,22 @@
 .about ::deep dt { color: var(--text-3); }
 .about ::deep dd { margin: 0; color: var(--text); }
 .about .mono { font-family: var(--mono); }
+
+/* a run waits: said on every tab but Rigs (which lists them all) */
+.needs-bar {
+    flex: 0 0 auto; display: flex; align-items: center; gap: var(--s3); padding: var(--s2) var(--s5);
+    background: var(--warn-soft); border-bottom: 1px solid color-mix(in srgb, var(--warn) 30%, var(--border));
+    font-size: var(--text-sm); overflow: hidden;
+}
+.needs-bar strong { white-space: nowrap; color: var(--warn); }
+.needs-item {
+    display: inline-flex; align-items: center; gap: var(--s2); flex: 0 1 auto; min-width: 120px; max-width: 360px;
+    padding: 2px var(--s2); border-radius: var(--radius); background: var(--surface);
+    border: 1px solid color-mix(in srgb, var(--warn) 30%, var(--border)); color: var(--text); text-decoration: none;
+}
+.needs-item:hover { border-color: var(--warn); }
+.needs-item .rig-id, .needs-item .since { flex: 0 0 auto; white-space: nowrap; }
+.needs-item .truncate { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tab .n.live { background: var(--info-soft); border-color: transparent; color: var(--info); }
+.tab .n.new { background: var(--warn-soft); border-color: transparent; color: var(--warn); }
+.tab .n.bad { background: var(--err-soft); border-color: transparent; color: var(--err); }

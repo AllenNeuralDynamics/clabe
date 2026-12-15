@@ -7,6 +7,14 @@ using System.Text.Json.Serialization;
 
 namespace Clabe.Web.Api.Hub;
 
+/// <summary>A stretch of a session in one state, as the hub saw it.</summary>
+public sealed record ActivitySegment(
+    [property: JsonPropertyName("state")] string State,
+    [property: JsonPropertyName("start")] DateTimeOffset Start,
+    [property: JsonPropertyName("end")] DateTimeOffset End,
+    [property: JsonPropertyName("step")] string? Step = null,
+    [property: JsonPropertyName("detail")] string? Detail = null);
+
 /// <summary>Reports to delete.</summary>
 public sealed record DeleteBody(
     [property: JsonPropertyName("ids")] List<string> Ids);
@@ -61,6 +69,23 @@ public sealed record InspectResult(
     [property: JsonPropertyName("inspect_id")] string InspectId,
     [property: JsonPropertyName("files")] List<ZipEntry> Files,
     [property: JsonPropertyName("report")] ReportInfo? Report = null);
+
+/// <summary>Sessions that did not go well on one rig, in one experiment, stopped at one step.</summary>
+public sealed record ProblemGroup(
+    [property: JsonPropertyName("count")] long Count,
+    [property: JsonPropertyName("statuses")] System.Text.Json.Nodes.JsonObject Statuses,
+    [property: JsonPropertyName("run_ids")] List<string> RunIds,
+    [property: JsonPropertyName("rig_id")] string? RigId = null,
+    [property: JsonPropertyName("experiment")] string? Experiment = null,
+    [property: JsonPropertyName("step")] string? Step = null,
+    [property: JsonPropertyName("reasons")] List<string>? Reasons = null,
+    [property: JsonPropertyName("last_seen_at")] DateTimeOffset? LastSeenAt = null);
+
+/// <summary>What went wrong since a moment: grouped where it repeats, and the rigs whose latest sessions all failed.</summary>
+public sealed record Problems(
+    [property: JsonPropertyName("since")] DateTimeOffset Since,
+    [property: JsonPropertyName("groups")] List<ProblemGroup> Groups,
+    [property: JsonPropertyName("streaks")] List<RigStreak> Streaks);
 
 /// <summary>What a report is about: who, where, when, and the user's comment. Stored as ``report.json`` in its zip.</summary>
 public sealed record ReportInfo(
@@ -136,6 +161,24 @@ public sealed record RigStatus(
     [property: JsonPropertyName("frontend")] string? Frontend = null,
     [property: JsonPropertyName("moved_from")] string? MovedFrom = null);
 
+/// <summary>A rig whose latest sessions all went wrong.</summary>
+public sealed record RigStreak(
+    [property: JsonPropertyName("rig_id")] string RigId,
+    [property: JsonPropertyName("in_a_row")] long InARow,
+    [property: JsonPropertyName("last_completed_at")] DateTimeOffset? LastCompletedAt);
+
+/// <summary>A session laid out in time: when it started and stopped, and the stretches it spent in each state.</summary>
+public sealed record SessionActivity(
+    [property: JsonPropertyName("run_id")] string RunId,
+    [property: JsonPropertyName("status")] string Status,
+    [property: JsonPropertyName("start")] DateTimeOffset Start,
+    [property: JsonPropertyName("end")] DateTimeOffset End,
+    [property: JsonPropertyName("live")] bool Live,
+    [property: JsonPropertyName("rig_id")] string? RigId = null,
+    [property: JsonPropertyName("experiment")] string? Experiment = null,
+    [property: JsonPropertyName("subject")] string? Subject = null,
+    [property: JsonPropertyName("segments")] List<ActivitySegment>? Segments = null);
+
 /// <summary>Sessions to delete.</summary>
 public sealed record SessionDeleteBody(
     [property: JsonPropertyName("ids")] List<string> Ids);
@@ -194,7 +237,8 @@ public sealed record SessionInfo(
 /// <summary>A page of sessions, and how many match in all.</summary>
 public sealed record SessionPage(
     [property: JsonPropertyName("total")] long Total,
-    [property: JsonPropertyName("items")] List<StoredSession> Items);
+    [property: JsonPropertyName("items")] List<StoredSession> Items,
+    [property: JsonPropertyName("counts")] System.Text.Json.Nodes.JsonObject? Counts = null);
 
 /// <summary>How much the stored sessions take, and the limits they are kept within.</summary>
 public sealed record SessionUsage(

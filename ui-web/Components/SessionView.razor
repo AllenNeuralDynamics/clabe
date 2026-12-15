@@ -66,7 +66,7 @@
             }
 
             <dl class="facts">
-                <div><dt>Rig</dt><dd><span class="rig">@(s.RigId ?? "—")</span></dd></div>
+                <div><dt>Rig</dt><dd><span class="rig" title="@s.RigId">@RigNames.Of(s.RigId)</span></dd></div>
                 <div><dt>Hostname</dt><dd>@Or(s.Hostname)</dd></div>
                 <div class="wide"><dt>Session</dt><dd class="mono">@Or(s.SessionId)</dd></div>
                 <div><dt>Subject</dt><dd>@Or(s.Subject)</dd></div>
@@ -187,16 +187,7 @@
     private const string FirstSending = "0.18.3";
 
     /// <summary>Whether a run on clabe <paramref name="version"/> sends its records (an unknown version may).</summary>
-    private static bool SendsRecords(string? version)
-    {
-        var match = System.Text.RegularExpressions.Regex.Match(version ?? "", @"^(\d+)\.(\d+)\.(\d+)");
-        if (!match.Success)
-        {
-            return true;
-        }
-        var parts = Enumerable.Range(1, 3).Select(i => int.Parse(match.Groups[i].Value)).ToArray();
-        return (parts[0], parts[1], parts[2]).CompareTo((0, 18, 3)) >= 0;
-    }
+    private static bool SendsRecords(string? version) => !VersionText.IsBehind(version, FirstSending);
 
     private SessionDetail? _session;
     private List<StoredReport>? _reports;

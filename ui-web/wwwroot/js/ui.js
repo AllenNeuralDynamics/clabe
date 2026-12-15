@@ -199,3 +199,26 @@ export function reveal(selector) {
   const el = document.querySelector(selector);
   if (el) el.scrollIntoView({ block: "nearest" });
 }
+
+/** Whether this browser can notify: "granted", "denied", "default" (not asked yet) or "unsupported". */
+export function notificationPermission() {
+  return "Notification" in window ? Notification.permission : "unsupported";
+}
+
+/** Asks to notify (needs a click); returns the answer, as `notificationPermission`. */
+export async function requestNotifications() {
+  if (!("Notification" in window)) return "unsupported";
+  return await Notification.requestPermission();
+}
+
+/** Shows a notification (one per `tag`: a newer one replaces it); a click focuses the page and opens `url`. */
+export function notify(title, body, tag, url) {
+  if (!("Notification" in window) || Notification.permission !== "granted") return false;
+  const n = new Notification(title, { body, tag, icon: "favicon.ico" });
+  n.onclick = () => {
+    window.focus();
+    if (url) window.location.href = url;
+    n.close();
+  };
+  return true;
+}

@@ -1,0 +1,79 @@
+@* The clabe the fleet runs: each rig's daemon by version, which ones are older than the hub (with the command that
+   updates one, and a filter on them), and the clabe of the runs going on. *@
+@inject IJSRuntime JS
+
+@if (Rigs is { Count: > 0 })
+{
+    <section class="versions card" aria-labelledby="versions-title">
+        <div class="v-head">
+            <h2 id="versions-title">clabe on the rigs</h2>
+            <div class="v-chips">
+                @foreach (var (version, count) in Daemons)
+                {
+                    var behind = VersionText.IsBehind(version, HubVersion);
+                    <span class="chip @(behind ? "waiting plain" : "plain")" title="@(behind ? $"Older than the hub's clabe ({HubVersion})" : null)">
+                        @(version ?? "unknown") <strong>× @count</strong>
+                    </span>
+                }
+            </div>
+            @if (Runs.Count > 0)
+            {
+                <span class="subtle small runs" title="The clabe the experiments going on run (their repository's environment)">
+                    runs going on: @string.Join(", ", Runs.Select(r => $"{r.Version} × {r.Count}"))
+                </span>
+            }
+        </div>
+        @if (Behind.Count > 0)
+        {
+            <div class="v-behind small">
+                <span>
+                    <strong>@Behind.Count rig@(Behind.Count == 1 ? "" : "s")</strong> run@(Behind.Count == 1 ? "s" : "") an older clabe than this hub
+                    (@HubVersion).@(Behind.Any(r => VersionText.IsBehind(r.ClabeVersion, "0.18.3")) ? " Before 0.18.3, rigs send no session records to the hub." : "") On each, run:
+                </span>
+                <code class="mono">@Command</code>
+                <button type="button" class="sm" @onclick="Copy">@(_copied ? "Copied" : "Copy")</button>
+                <button type="button" class="sm @(OnlyBehind ? "primary" : "")" aria-pressed="@OnlyBehind"
+                        @onclick="() => OnlyBehindChanged.InvokeAsync(!OnlyBehind)">
+                    @(OnlyBehind ? "Show every rig" : "Show only those")
+                </button>
+            </div>
+        }
+    </section>
+}
+
+@code {
+    /// <summary>The fleet's rigs, as last polled.</summary>
+    [Parameter] public List<RigStatus>? Rigs { get; set; }
+    /// <summary>The hub's own clabe: what the rigs are compared with.</summary>
+    [Parameter] public string? HubVersion { get; set; }
+    /// <summary>Whether the rig grid shows only the rigs behind.</summary>
+    [Parameter] public bool OnlyBehind { get; set; }
+    [Parameter] public EventCallback<bool> OnlyBehindChanged { get; set; }
+
+    private bool _copied;
+
+    private List<(string? Version, int Count)> Daemons => VersionText.NewestFirst(
+            (Rigs ?? []).Where(r => r.Reachable || r.ClabeVersion is not null).GroupBy(r => r.ClabeVersion).Select(g => (g.Key, g.Count())),
+            x => x.Key)
+        .ToList();
+
+    private List<RigStatus> Behind => (Rigs ?? []).Where(r => VersionText.IsBehind(r.ClabeVersion, HubVersion)).ToList();
+
+    private List<(string Version, int Count)> Runs => VersionText.NewestFirst(
+            (Rigs ?? []).Where(r => r.Reachable && r.Session?.ClabeVersion is not null)
+                .GroupBy(r => r.Session!.ClabeVersion).Select(g => (g.Key, g.Count())),
+            x => x.Key)
+        .ToList();
+
+    private string Command => $"clabe daemon deploy --version {HubVersion}";
+
+    private async Task Copy()
+    {
+        var module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/report.js");
+        _copied = await module.InvokeAsync<bool>("copyText", Command);
+        await module.DisposeAsync();
+        StateHasChanged();
+        await Task.Delay(2000);
+        _copied = false;
+    }
+}

@@ -1,17 +1,25 @@
-@* A rig in the fleet: its status, what it runs, its reports, its token, a way to its page, and restarting its
-   daemon (through its API, or over SSH when it does not answer). *@
+@* A rig in the fleet: its status, what it runs, its reports, a way to its page and to its sessions, and stopping its
+   run. Its menu holds its token, restarting its daemon (through its API, or over SSH when it does not answer) and
+   removing it. It says when its clabe is older than the hub's, and when its latest sessions all did not complete. *@
 @inject HubApi Hub
 @inject RigCredentials Credentials
+@inject NavigationManager Navigation
 
 <article class="rig card @(Rig.Reachable ? "" : "offline") @(Rig.Waiting is not null ? "waiting" : "")" aria-label="@Rig.Id">
     <header>
-        <div class="who">
-            <span class="ic"><HubIcon Name="server" Size="15" /></span>
-            <div class="names">
-                @* The PC's comp_id in the computer directory; its hostname when the directory does not list it. *@
-                <h3 class="truncate" title="@(Rig.CompId is null ? "hostname" : "comp_id")">@Name</h3>
-                <span class="host subtle truncate" title="@HostLine(Rig)">@HostLine(Rig)</span>
-            </div>
+        <div class="names">
+            @* The PC's comp_id in the computer directory; its hostname when the directory does not list it. *@
+            <h3 class="truncate" title="@(Rig.CompId is null ? "hostname" : "comp_id")">@Name</h3>
+            <span class="host subtle truncate" title="@HostLine(Rig)">
+                @HostLine(Rig)
+                @if (Rig.ClabeVersion is { } version)
+                {
+                    <span class="version @(Behind ? "behind" : "")"
+                          title="@(Behind ? $"Older than the hub's clabe ({HubVersion}): clabe daemon deploy --version {HubVersion}" : "Its clabe")">
+                        @($"{(HostLine(Rig).Length > 0 ? " · " : "")}v{version}{(Behind ? " ↑" : "")}")
+                    </span>
+                }
+            </span>
         </div>
         @{ var chip = StatusChip(Rig); }
         <span class="chip @chip.Css">@chip.Text</span>
@@ -27,21 +35,30 @@
         }
         else if (Rig.NeedsToken)
         {
-            <p class="line small needs-token">It refuses the hub's token. Enter this rig's token with <strong>Token</strong> below.</p>
+            <p class="quiet needs-token">It refuses the hub's token: enter this rig's token.</p>
         }
         else if (!Rig.Reachable)
         {
-            <p class="line subtle small unreachable" title="@Rig.Error">Not reachable: @(Rig.Error ?? "no answer")</p>
+            <p class="quiet unreachable" title="@Rig.Error">Not reachable: @(Rig.Error ?? "no answer")</p>
         }
         else if (Rig.Status == "busy" || Rig.Experiment is not null)
         {
-            <div class="line">
-                <span class="k">Experiment</span>
-                <span class="v truncate">@(Rig.Experiment ?? "—")</span>
+            <div class="run">
+                <span class="experiment truncate" title="Experiment">@(Rig.Experiment ?? "—")</span>
+                @if (Rig.Status == "busy")
+                {
+                    <button type="button" class="ghost xs stop" aria-label="Stop the run on @Rig.Id" title="Stop the run going on"
+                            aria-expanded="@_confirmStop" @onclick="() => { _confirmStop = !_confirmStop; _stopError = null; }">
+                        <HubIcon Name="stop" Size="11" /> Stop
+                    </button>
+                }
             </div>
-            <div class="line">
-                <span class="k">Step</span>
-                <span class="v truncate">@(Rig.CurrentStepTitle ?? Rig.CurrentStep ?? "—")</span>
+            <div class="step">
+                <span class="truncate" title="Step">@(Rig.CurrentStepTitle ?? Rig.CurrentStep ?? "—")</span>
+                @if (Progress is { } progress)
+                {
+                    <span class="steps">@progress</span>
+                }
             </div>
             @if (Rig.Waiting is { } waiting)
             {
@@ -54,49 +71,79 @@
         }
         else if (Rig.LeasedBy is { } owner)
         {
-            <p class="line subtle small">In use by <strong>@owner</strong></p>
+            <p class="quiet">In use by <strong>@owner</strong></p>
         }
         else
         {
-            <p class="line subtle small">Ready to start an experiment</p>
+            <p class="quiet">Ready to start an experiment</p>
+        }
+        @if (FailedInARow >= 2)
+        {
+            <button type="button" class="streak" title="Show its sessions" @onclick="OpenSessions">
+                Last @FailedInARow sessions did not complete
+            </button>
         }
     </div>
 
     <footer>
-        <span class="reports small @(Rig.ReportsStored > 0 ? "has" : "")" title="Issue reports collected from this rig">
-            <HubIcon Name="inbox" Size="13" /> @Rig.ReportsStored report@(Rig.ReportsStored == 1 ? "" : "s")
-            @if (Rig.ReportsWaiting > 0)
-            {
-                <span class="waiting-reports" title="Reports waiting on the rig to be collected">@Rig.ReportsWaiting waiting</span>
-            }
-        </span>
-        <button type="button" class="ghost sm token-toggle @(Rig.HasToken ? "set" : "") @(Rig.NeedsToken ? "needed" : "")"
-                aria-expanded="@_editingToken" aria-label="Token of @Rig.Id"
-                @onclick="() => { _editingToken = !_editingToken; _tokenError = null; }"
-                title="@(Rig.HasToken ? "This rig's token is entered in the hub" : "No token entered: needed if the rig has a DAEMON_CLABE_TOKEN")">
-            @(Rig.HasToken ? "Token set" : "Token")
-        </button>
-        <span class="grow"></span>
-        @if (!Rig.Reachable)
-        {
-            <span class="subtle tiny">@(Rig.SeenAt is { } seen ? $"seen {ReportTime.Ago(seen)}" : "never seen")</span>
-        }
-        else
+        @if (Rig.Reachable)
         {
             <a class="btn sm open" href="@Hub.RigUrl(Rig.Id)" aria-label="Open @Rig.Id">Open <HubIcon Name="right" Size="13" /></a>
         }
-        @if (Rig.MovedFrom is null)
+        else
         {
-            <button type="button" class="ghost icon sm" aria-label="Restart the daemon of @Rig.Id"
-                    title="Restart this rig's daemon" aria-expanded="@(_restart is not null)" @onclick="OpenRestart">
-                <HubIcon Name="refresh" Size="14" />
-            </button>
+            <span class="subtle tiny">@(Rig.SeenAt is { } seen ? $"Seen {ReportTime.Ago(seen)}" : "Never seen")</span>
         }
-        <button type="button" class="ghost icon sm" aria-label="Remove @Rig.Id" title="Remove this rig from the hub"
-                @onclick="() => { _confirmRemove = true; _removeError = null; }">
-            <HubIcon Name="trash" Size="14" />
+        @if (Rig.NeedsToken)
+        {
+            <button type="button" class="sm token-needed" aria-expanded="@_editingToken" aria-label="Token of @Rig.Id"
+                    @onclick="ToggleToken">Enter token</button>
+        }
+        <span class="grow"></span>
+        @if (Rig.ReportsStored > 0 || Rig.ReportsWaiting > 0)
+        {
+            <span class="reports tiny" title="Issue reports collected from this rig@(Rig.ReportsWaiting > 0 ? $", and {Rig.ReportsWaiting} waiting on it" : "")">
+                <HubIcon Name="inbox" Size="12" /> @Rig.ReportsStored
+                @if (Rig.ReportsWaiting > 0)
+                {
+                    <span class="waiting-reports">+@Rig.ReportsWaiting</span>
+                }
+            </span>
+        }
+        <button type="button" class="ghost icon sm" aria-label="Sessions of @Rig.Id" title="This rig's sessions" @onclick="OpenSessions">
+            <HubIcon Name="clock" Size="14" />
         </button>
+        <div class="more-wrap">
+            <button type="button" class="ghost icon sm more" aria-label="More for @Rig.Id" title="Token, restart, remove"
+                    aria-haspopup="menu" aria-expanded="@_menu" @onclick="() => _menu = !_menu">⋯</button>
+            @if (_menu)
+            {
+                <div class="menu-backdrop" @onclick="() => _menu = false"></div>
+                <div class="menu" role="menu">
+                    <button type="button" role="menuitem" @onclick="ToggleToken">
+                        @(Rig.HasToken ? "Change token…" : "Enter token…")
+                        @if (Rig.HasToken) { <span class="tiny subtle">set</span> }
+                    </button>
+                    @if (Rig.MovedFrom is null)
+                    {
+                        <button type="button" role="menuitem" @onclick="() => { _menu = false; OpenRestart(); }">Restart daemon…</button>
+                    }
+                    <button type="button" role="menuitem" class="danger-item"
+                            @onclick="() => { _menu = false; _confirmRemove = true; _removeError = null; }">Remove from hub…</button>
+                </div>
+            }
+        </div>
     </footer>
+    @if (_confirmStop)
+    {
+        <div class="confirm" role="group" aria-label="Stop the run on @Rig.Id">
+            <p class="small">Stop the run on <strong>@Name</strong>@(Rig.Experiment is { } experiment ? $" ({experiment})" : "")? It ends at once, with what it started; whatever it was doing is cut short.</p>
+            <div class="actions">
+                <button type="button" class="danger sm" disabled="@_stopping" @onclick="StopRun">Stop the run</button>
+                <button type="button" class="ghost sm" disabled="@_stopping" @onclick="() => _confirmStop = false">Cancel</button>
+            </div>
+        </div>
+    }
     @if (_confirmRemove)
     {
         <div class="confirm" role="group" aria-label="Remove @Rig.Id">
@@ -164,7 +211,7 @@
     {
         <p class="subtle small card-note" role="status">@note</p>
     }
-    @if ((_tokenError ?? _removeError ?? _confirmError ?? _restartError) is { } error)
+    @if ((_tokenError ?? _removeError ?? _confirmError ?? _restartError ?? _stopError) is { } error)
     {
         <p class="subtle small card-error" role="alert">@error</p>
     }
@@ -175,6 +222,67 @@
 
     /// <summary>Called once the rig is removed or its token changed, e.g. to refresh the fleet.</summary>
     [Parameter] public EventCallback OnChanged { get; set; }
+    /// <summary>The hub's clabe: a rig on an older one is flagged.</summary>
+    [Parameter] public string? HubVersion { get; set; }
+    /// <summary>How many of its latest sessions did not complete, one after the other.</summary>
+    [Parameter] public long FailedInARow { get; set; }
+
+    private bool Behind => VersionText.IsBehind(Rig.ClabeVersion, HubVersion);
+
+    private bool _menu;
+
+    private void ToggleToken()
+    {
+        _menu = false;
+        _editingToken = !_editingToken;
+        _tokenError = null;
+    }
+
+    /// <summary>Steps done of the steps, and for how long it has run.</summary>
+    private string? Progress
+    {
+        get
+        {
+            var parts = new List<string>();
+            if (Rig.Session is { StepsTotal: > 0 } s)
+                parts.Add($"{s.StepsDone}/{s.StepsTotal}");
+            if (Rig.Session?.StartedAt is { } started && Rig.Status == "busy")
+                parts.Add(ReportTime.Duration(DateTimeOffset.UtcNow - started));
+            return parts.Count == 0 ? null : string.Join(" · ", parts);
+        }
+    }
+
+    private bool _confirmStop;
+    private bool _stopping;
+    private string? _stopError;
+
+    /// <summary>The Sessions tab, filtered to this rig.</summary>
+    private void OpenSessions() =>
+        Navigation.NavigateTo(Navigation.GetUriWithQueryParameters(new Dictionary<string, object?>
+        {
+            ["tab"] = "sessions", ["rig"] = Rig.Id, ["session"] = null, ["subject"] = null, ["view"] = null, ["step"] = null, ["problems"] = null, ["since"] = null,
+        }), replace: false);
+
+    private async Task StopRun()
+    {
+        _stopping = true;
+        _stopError = null;
+        try
+        {
+            await Hub.StopRunAsync(Rig.Id);
+            _confirmStop = false;
+            _restartNote = "Stopping its run.";
+            await OnChanged.InvokeAsync();
+        }
+        catch (HttpRequestException exc)
+        {
+            _stopError = exc.Message;
+        }
+        finally
+        {
+            _stopping = false;
+        }
+    }
 
     private bool _editingToken;
     private bool _savingToken;
@@ -374,14 +482,14 @@
     /// <summary>What a search matches a rig on: its names (comp_id, rig_id, hostname, name in the hub) and its IP.</summary>
     public static string SearchText(RigStatus rig) => $"{rig.CompId} {rig.RigId} {rig.Hostname} {rig.Id} {rig.Ip}";
 
-    /// <summary>Under the name: its hostname (when the name is its comp_id), its IP and its clabe; and its name in the
-    /// hub when that differs from its hostname.</summary>
+    /// <summary>Under the name: its hostname (when the name is its comp_id) and its IP; and its name in the hub when
+    /// that differs from its hostname. Its clabe follows.</summary>
     private static string HostLine(RigStatus rig)
     {
         var hostname = rig.Hostname ?? (Uri.TryCreate(rig.Url, UriKind.Absolute, out var uri) ? uri.Host : rig.Url);
         var parts = new List<string?>
         {
-            rig.CompId is null ? null : hostname, rig.Ip, rig.ClabeVersion is { } v ? $"v{v}" : null,
+            rig.CompId is null ? null : hostname, rig.Ip,
         };
         if (!string.Equals(rig.Id, hostname, StringComparison.OrdinalIgnoreCase))
             parts.Insert(0, rig.Id);

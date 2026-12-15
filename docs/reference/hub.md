@@ -72,15 +72,42 @@ answers `{"comp_ids": {"<comp_id>": {"hostname": ..., "rig_id": ...}}}`.
 
 ### Rig tokens
 
-A rig with a `DAEMON_CLABE_TOKEN` requires it from every client, the hub included. Enter it in the hub with **Token**
-on the rig's card (or `PUT /api/hub/rigs/<id>/token`). People using the hub only need the hub's `TOKEN`: the hub
+A rig with a `DAEMON_CLABE_TOKEN` requires it from every client, the hub included. Enter it in the hub with **Enter token…**
+in the rig card's **⋯** menu (or `PUT /api/hub/rigs/<id>/token`). People using the hub only need the hub's `TOKEN`: the hub
 presents each rig's token for them.
 
 - A rig that refuses the hub's token shows **needs token**.
-- The page and the API never show a token back, only whether one is entered ("Token set").
+- The page and the API never show a token back, only whether one is entered (**Change token…**).
 - Tokens are kept in `hub.db` as plain text: the hub must send them to the rigs. Protect the data volume like the
   `.env` file.
 - Enrolling again keeps a rig's token. Removing a rig deletes it.
+
+## The page
+
+| Tab | Shows |
+|---|---|
+| **Rigs** | The runs waiting for an answer, the clabe each rig runs, and a card per rig |
+| **Sessions** | The sessions running now, and every session the hub has seen, as a table or as a day's **Timeline** |
+| **Needs a look** | What did not complete lately: repeated failures and rigs failing in a row |
+| **Reports** | The issue reports, opening on the **New** ones (to triage) |
+| **Settings** | Theme, times, notifications, and about the hub |
+
+- **Runs waiting.** On every tab but Rigs, a bar lists the runs waiting for an answer, with a link to answer each.
+- **clabe on the rigs.** The daemons' clabe by version. Rigs on an older clabe than the hub are flagged, with the
+  command that updates one (`clabe daemon deploy --version <hub's>`) and a filter on them.
+- **A rig's card** shows its clabe (flagged ↑ when older than the hub's), what it runs and the step, links to its page
+  and its sessions, stops its run (after a confirmation), and says when its latest two or more sessions did not
+  complete. Its **⋯** menu enters its token, restarts its daemon and removes it.
+- **Needs a look** groups the sessions of the last day, 7 or 30 days that did not complete by rig, experiment and
+  the step they stopped at, where it happened twice or more, and lists the rigs whose latest sessions all did not
+  complete. A group's **Sessions** lists those sessions only.
+- **Timeline.** One row per rig, each session a bar from its start to its end, coloured by how it ended; the
+  stretches it waited on a prompt and its rig was offline are marked on it. A bar opens the session.
+- **Filters.** A rig or a subject in the sessions table filters on it. Counts by status sit above the table; a count
+  filters on its status. Addresses keep the filters (`/?tab=sessions&rig=<id>&subject=<id>&view=timeline`).
+- Clicking the tab already shown takes it back to its start.
+- **Notifications** (**Settings**, kept in the browser) tell this browser, while the hub's page is open, when a run
+  waits for an answer longer than a chosen time, a run fails or is aborted, or a rig goes offline during a run.
 
 ## Issue reports
 
@@ -103,7 +130,7 @@ it again. A failed collection is retried at the next poll.
 ## Session history
 
 The hub keeps a record of every session its rigs run, whether it went well or not, so a past session can be looked
-into: what ran, how far it got, how it ended, and who closed it. Open **History** on the hub's page.
+into: what ran, how far it got, how it ended, and who closed it. Open **Sessions** on the hub's page.
 
 Each session is put together from two sources, joined by the run's id:
 
@@ -168,7 +195,9 @@ Interactive docs at `/docs`.
 | `GET /api/hub/reports/{id}/zip` | Its zip |
 | `GET /api/hub/reports/{id}/files` | Its files: `[{path, size}]` |
 | `GET /api/hub/reports/{id}/files/{path}` | A file's text (up to 20 MB) |
-| `GET /api/hub/sessions` | Sessions: `rig`, `experiment`, `subject`, `status`, `since`, `until` (last seen), `q`, `sort`, `order`, `limit`, `offset` → `{total, items}` |
+| `GET /api/hub/sessions` | Sessions: `rig`, `experiment`, `subject`, `status`, `step` (where it was last), `problems=true` (did not complete), `since`, `until` (last seen), `q`, `sort`, `order`, `limit`, `offset` → `{total, items, counts}` (`counts`: by status, every filter but `status`) |
+| `GET /api/hub/sessions/activity?since=&until=` | The sessions in a window (31 days at most), with the stretches each spent running, waiting, closing or offline |
+| `GET /api/hub/sessions/problems?since=` | What did not complete (default: the last 7 days), by rig, experiment and step, and the rigs failing in a row |
 | `GET /api/hub/sessions/usage` | How many sessions are kept, their size, and the limits |
 | `GET /api/hub/sessions/{run_id}` | One session, with its `timeline` |
 | `DELETE /api/hub/sessions/{run_id}` | Delete one |
