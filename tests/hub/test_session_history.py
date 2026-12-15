@@ -17,7 +17,9 @@ from clabe.reports import save_report
 from clabe.server._models import SessionInfo
 
 
-def _archive(tmp_path: Path, run_id: str, status: str = "completed", subject: str = "mouse-7") -> bytes:
+def _archive(
+    tmp_path: Path, run_id: str, status: str = "completed", subject: str = "mouse-7", events: str = ""
+) -> bytes:
     """A session archive, as a rig makes it."""
     records = tmp_path / f"rec-{run_id}"
     records.mkdir(parents=True)
@@ -25,7 +27,7 @@ def _archive(tmp_path: Path, run_id: str, status: str = "completed", subject: st
                "finished_at": "2026-12-01T11:00:00+00:00"}  # fmt: skip
     manifest = {"run_id": run_id, "started_at": "2026-12-01T10:00:00+00:00", "outcome": outcome}
     (records / "run.json").write_text(json.dumps(manifest), encoding="utf-8")
-    (records / "events.jsonl").write_text('{"type": "run_started"}\n', encoding="utf-8")
+    (records / "events.jsonl").write_text('{"type": "run_started"}\n' + events, encoding="utf-8")
     session = {"run_id": run_id, "experiment": "vr-foraging", "status": status, "hostname": "RIG-3",
                "clabe_version": "0", "subject": subject, "experimenter": ["ana"]}  # fmt: skip
     (records / "session.json").write_text(json.dumps(session), encoding="utf-8")
@@ -69,6 +71,14 @@ def test_the_archive_says_how_it_ended(store: SessionStore, tmp_path: Path):
     store.observe("rig-3", _snapshot("r1"))  # a late poll does not undo how it ended
     assert store.get("r1").status == "failed"
     assert (store.files / "r1.zip").is_file() and (store.files / "r1.json").is_file()
+
+
+def test_the_archive_says_who_closed_the_session(store: SessionStore, tmp_path: Path):
+    store.observe("rig-3", _snapshot("r1", "closing", "b", "completed; waits to be closed"))  # closed between polls
+    closed = '{"type": "run_closing"}\n{"type": "run_closed", "closed_by": "web-pc-2"}\n'
+    added = store.add_archive("rig-3", _archive(tmp_path, "r1", events=closed))
+    assert added is not None and added.closed_by == "web-pc-2"
+    assert store.add_archive("rig-3", _archive(tmp_path / "open", "r2")).closed_by is None
 
 
 def test_an_archive_without_polls_is_a_session_too(store: SessionStore, tmp_path: Path):
@@ -155,6 +165,36 @@ def test_the_fleet_records_a_run_and_collects_its_archive(tmp_path: Path):
     assert [e.state for e in store.timeline("r1")] == ["running", "closing", "ended", "archived"]
     found = store.get("r1")
     assert found.archived and found.status == "completed" and found.rig_id == "rig-3"
+    store.close()
+
+
+@pytest.mark.parametrize(("code", "status"), [(0, "completed"), (-1, "ended"), (None, "ended")])
+def test_a_run_gone_before_its_outcome_was_seen_takes_its_exit_code(tmp_path: Path, code, status):
+    rig = {"busy": True}
+
+    def daemon(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/api/daemon/info":
+            run = {"status": "running"} if rig["busy"] else {"status": "exited", "exit_code": code}
+            body = {"hostname": "RIG-3", "clabe_version": "0", "status": "busy" if rig["busy"] else "idle", "run": run}
+            return httpx.Response(200, json=body)
+        if path == "/run/api/state":
+            state = {"run_id": "r1", "status": "running", "current_step": "a", "steps": [], "prompt": None}
+            return httpx.Response(200, json=state)
+        if path == "/run/api/session":
+            return httpx.Response(200, json=_snapshot("r1").session.model_dump(mode="json"))
+        return httpx.Response(404)
+
+    store = SessionStore(tmp_path / "hub-data")
+    fleet = Fleet(HubSettings(data_dir=tmp_path), client=httpx.AsyncClient(transport=httpx.MockTransport(daemon)),
+                  sessions=store)  # fmt: skip
+    fleet.enroll(EnrollBody(id="rig-3", host="rig-3", port=24070))
+    asyncio.run(fleet.poll_once())
+    rig["busy"] = False  # it completed and exited between two polls
+    asyncio.run(fleet.poll_once())
+    found = store.get("r1")
+    assert (found.status, found.exit_code, found.archived) == (status, code, False)
+    assert store.timeline("r1")[-1].state == "ended"
     store.close()
 
 

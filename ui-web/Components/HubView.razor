@@ -165,19 +165,19 @@
         else if (_tab == "sessions")
         {
             <div id="panel-sessions" role="tabpanel" aria-labelledby="tab-sessions" class="reports-panel">
-                <LiveSessions Rigs="_rigs" />
+                <LiveSessions @key="_panel" Rigs="_rigs" />
             </div>
         }
         else if (_tab == "history")
         {
             <div id="panel-history" role="tabpanel" aria-labelledby="tab-history" class="reports-panel">
-                <SessionHistory Rigs="_rigs" HubUnreachable="_unreachable" />
+                <SessionHistory @key="_panel" Rigs="_rigs" HubUnreachable="_unreachable" />
             </div>
         }
         else if (_tab == "settings")
         {
             <div id="panel-settings" role="tabpanel" aria-labelledby="tab-settings" class="settings-panel">
-                <SettingsPanel>
+                <SettingsPanel @key="_panel">
                     <About>
                         <dl class="about">
                             <dt>Hub</dt>
@@ -206,7 +206,7 @@
         else
         {
             <div id="panel-reports" role="tabpanel" aria-labelledby="tab-reports" class="reports-panel">
-                <ReportBrowser Rigs="_rigs" OnChanged="Refresh" HubUnreachable="_unreachable" />
+                <ReportBrowser @key="_panel" Rigs="_rigs" OnChanged="Refresh" HubUnreachable="_unreachable" />
             </div>
         }
     </main>
@@ -342,8 +342,10 @@
     private void LocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e)
     {
         var tab = TabOf(e.Location);
-        if (tab != _tab)
+        if (tab != _tab || _restart)
         {
+            _panel += _restart ? 1 : 0;
+            _restart = false;
             _tab = tab;
             InvokeAsync(StateHasChanged);
         }
@@ -373,12 +375,11 @@
         }
     }
 
+    /// <summary>Shows a tab; the tab already shown goes back to its start (its list, without the report or session
+    /// open, its search cleared).</summary>
     private void Show(string tab)
     {
-        if (tab == _tab)
-        {
-            return;
-        }
+        var again = tab == _tab;
         _tab = tab;
         // keep the tab in the address, so a reload or a shared link opens it
         var uri = new Uri(Navigation.Uri);
@@ -394,8 +395,24 @@
             query.Remove("tab");
         }
         var search = query.Count > 0 ? "?" + query : "";
-        Navigation.NavigateTo(uri.GetLeftPart(UriPartial.Path) + search, replace: true);
+        var target = uri.GetLeftPart(UriPartial.Path) + search;
+        if (again)
+        {
+            _q = "";
+            if (target == uri.ToString())
+            {
+                _panel++;  // a new panel: back to its start
+            }
+            else
+            {
+                _restart = true;  // once the address has lost the report or session, or the open one comes back
+            }
+        }
+        Navigation.NavigateTo(target, replace: true);
     }
+
+    private int _panel;  // the panel's @key: a new one starts the tab over
+    private bool _restart;
 
     private void OnTabKey(KeyboardEventArgs e)
     {
