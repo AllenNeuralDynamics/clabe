@@ -236,12 +236,20 @@ public sealed class HubApi(HttpClient http, RunApi run)
                 args.Add($"{name}={Uri.EscapeDataString(value.Trim())}");
             }
         }
+        // empty: the sessions without one (a problem group's unknown experiment or step)
+        void Known(string name, string? value)
+        {
+            if (value is not null)
+            {
+                args.Add($"{name}={Uri.EscapeDataString(value.Trim())}");
+            }
+        }
         Add("q", query.Q);
         Add("rig", query.Rig);
-        Add("experiment", query.Experiment);
+        Known("experiment", query.Experiment);
         Add("status", query.Status);
         Add("subject", query.Subject);
-        Add("step", query.Step);
+        Known("step", query.Step);
         Add("problems", query.Problems ? "true" : null);
         Add("since", query.Since?.ToString("o"));
         var response = await http.GetAsync($"api/hub/sessions?{string.Join('&', args)}");

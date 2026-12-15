@@ -3412,7 +3412,7 @@
             }
           },
           {
-            "description": "Only of this experiment",
+            "description": "Only of this experiment (empty: without one)",
             "in": "query",
             "name": "experiment",
             "required": false,
@@ -3425,7 +3425,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Only of this experiment",
+              "description": "Only of this experiment (empty: without one)",
               "title": "Experiment"
             }
           },
@@ -3466,7 +3466,7 @@
             }
           },
           {
-            "description": "Only those last at this step",
+            "description": "Only those last at this step (empty: without one)",
             "in": "query",
             "name": "step",
             "required": false,
@@ -3479,7 +3479,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Only those last at this step",
+              "description": "Only those last at this step (empty: without one)",
               "title": "Step"
             }
           },

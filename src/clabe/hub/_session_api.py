@@ -74,10 +74,10 @@ def session_routes(api: APIRouter, fleet: Fleet) -> None:
     @api.get("/sessions", response_model=SessionPage)
     def sessions(
         rig: Annotated[str | None, Query(description="Only on this rig")] = None,
-        experiment: Annotated[str | None, Query(description="Only of this experiment")] = None,
+        experiment: Annotated[str | None, Query(description="Only of this experiment (empty: without one)")] = None,
         subject: Annotated[str | None, Query(description="Only of this subject")] = None,
         status: Annotated[str | None, Query(description="Only with this status")] = None,
-        step: Annotated[str | None, Query(description="Only those last at this step")] = None,
+        step: Annotated[str | None, Query(description="Only those last at this step (empty: without one)")] = None,
         problems: Annotated[
             bool, Query(description="Only those that did not complete (as in /sessions/problems)")
         ] = False,
@@ -167,6 +167,11 @@ def _archive_routes(api: APIRouter, store: Callable[[], SessionStore], archive: 
         return _file_text(archive(run_id), path)
 
 
+def _aware(value: datetime.datetime) -> datetime.datetime:
+    """``value`` in UTC (a time without an offset is taken as UTC)."""
+    return (value if value.tzinfo else value.replace(tzinfo=datetime.UTC)).astimezone(datetime.UTC)
+
+
 def _insight_routes(api: APIRouter, store: Callable[[], SessionStore]) -> None:
     """The routes looking across sessions: the fleet's activity in time, and what went wrong."""
 
@@ -177,7 +182,7 @@ def _insight_routes(api: APIRouter, store: Callable[[], SessionStore]) -> None:
     ) -> list[SessionActivity]:
         """The sessions that went on in a window, by rig: when each started and stopped, and the stretches it spent
         running, waiting on a prompt, closing or offline (for a timeline of the fleet)."""
-        end = until or datetime.datetime.now(datetime.UTC)
+        since, end = _aware(since), _aware(until or datetime.datetime.now(datetime.UTC))
         if end - since > datetime.timedelta(days=31):
             raise HTTPException(status_code=422, detail="Ask for at most 31 days at a time.")
         return store().activity(since, end)

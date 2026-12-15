@@ -519,6 +519,10 @@
             {
                 _notified.Add($"wait:{waiting.PromptId}");
             }
+            if (rig.RunStatus is "failed" or "aborted" && rig.RunId is { } runId)
+            {
+                _notified.Add($"end:{runId}");
+            }
         }
         _before = rigs.ToDictionary(r => r.Id);
     }
@@ -526,9 +530,14 @@
     /// <summary>Notifies this browser (when asked to) of a run waiting long, a run that failed, a rig lost mid-run.</summary>
     private async Task NotifyChanges(List<RigStatus> rigs)
     {
+        if (_before.Count == 0)
+        {
+            Remember(rigs);  // the page's first look: what is going on already does not notify (nor after a reload)
+            return;
+        }
         var before = _before;
         _before = rigs.ToDictionary(r => r.Id);
-        if (!_notify || _ui is null || before.Count == 0)
+        if (!_notify || _ui is null)
         {
             return;
         }

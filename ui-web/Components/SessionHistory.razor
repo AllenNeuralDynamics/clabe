@@ -31,8 +31,8 @@ else
         <HubIcon Name="filter" Size="14" />
         <span>@(_query.Problems ? "Sessions that did not complete" : "Sessions")@(_query.Rig is null ? "" : " on")</span>
         @if (_query.Rig is { } filteredRig) { <strong class="mono">@RigNames.Of(filteredRig)</strong> }
-        @if (_query.Experiment is { } filteredExperiment) { <strong>@filteredExperiment</strong> }
-        @if (_query.Step is { } filteredStep) { <span>stopped at</span><strong>@filteredStep</strong> }
+        @if (_query.Experiment is { } filteredExperiment) { <strong>@(filteredExperiment.Length > 0 ? filteredExperiment : "an unknown experiment")</strong> }
+        @if (_query.Step is { } filteredStep) { <span>stopped at</span><strong>@(filteredStep.Length > 0 ? filteredStep : "an unknown step")</strong> }
         @if (_query.Subject is { } filteredSubject) { <span>subject</span><strong class="mono">@filteredSubject</strong> }
         @if (_query.Since is { } filteredSince) { <span>since @ReportTime.Ago(filteredSince)</span> }
         <span class="grow"></span>
@@ -353,6 +353,9 @@ else
     {
         RigNames.Changed += OnNames;
         var address = System.Web.HttpUtility.ParseQueryString(new Uri(Navigation.Uri).Query);
+        var problems = address["problems"] is "1" or "true";
+        static string? Known(string? value, bool problems) =>
+            value is null ? null : value.Length > 0 ? value : problems ? "" : null;
         if (address["session"] is { Length: > 0 } linked)
         {
             _open = linked;
@@ -362,9 +365,10 @@ else
         {
             Rig = address["rig"] is { Length: > 0 } rig ? rig : null,
             Subject = address["subject"] is { Length: > 0 } subject ? subject : null,
-            Experiment = address["experiment"] is { Length: > 0 } experiment ? experiment : null,
-            Step = address["step"] is { Length: > 0 } step ? step : null,
-            Problems = address["problems"] is "1" or "true",
+            // empty in a problem group's link: the sessions without one
+            Experiment = Known(address["experiment"], problems),
+            Step = Known(address["step"], problems),
+            Problems = problems,
             Since = DateTimeOffset.TryParse(address["since"], out var since) ? since : null,
         };
         await Load();
@@ -589,8 +593,14 @@ else
         Set("view", _view == "timeline" ? "timeline" : null);
         Set("rig", _query.Rig);
         Set("subject", _query.Subject);
-        Set("experiment", _query.Experiment);
-        Set("step", _query.Step);
+        if (_query.Problems && _query.Experiment is "")
+            query["experiment"] = "";
+        else
+            Set("experiment", _query.Experiment);
+        if (_query.Step is not null)
+            query["step"] = _query.Step;
+        else
+            query.Remove("step");
         Set("problems", _query.Problems ? "1" : null);
         Set("since", _query.Since?.ToString("o"));
         Navigation.NavigateTo(uri.GetLeftPart(UriPartial.Path) + "?" + query, replace: true);

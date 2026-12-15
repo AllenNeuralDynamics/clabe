@@ -543,7 +543,8 @@ class SessionStore:
         offset: int = 0,
     ) -> SessionPage:
         """The sessions matching every filter given (``since``/``until`` bound when they were last seen; ``step`` is
-        the step it was at last; ``problems`` keeps those that did not complete), sorted, a page at a time."""
+        the step it was at last; an empty ``experiment`` or ``step`` matches those without one; ``problems`` keeps
+        those that did not complete), sorted, a page at a time."""
         where, args = [], []
         if problems:
             where.append(f"status IN ({', '.join('?' * len(PROBLEM_STATUSES))})")
@@ -554,7 +555,11 @@ class SessionStore:
             ("subject", subject),
             ("current_step", step),
         ):
-            if value is not None:
+            if value is None:
+                continue
+            if value == "" and column in ("experiment", "current_step"):  # not known, as in a problem group
+                where.append(f"{_quote(column)} IS NULL")
+            else:
                 where.append(f"{_quote(column)} = ?")
                 args.append(value)
         if since is not None:

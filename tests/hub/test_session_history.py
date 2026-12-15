@@ -313,6 +313,12 @@ def test_problems_group_where_failures_repeat_and_find_failing_rigs(store: Sessi
     # a group's sessions, and only those: same rig, experiment and step, did not complete, in the same window
     page = store.query(rig=top.rig_id, experiment=top.experiment, step=top.step, problems=True, since=found.since)
     assert [s.run_id for s in page.items] == top.run_ids and page.counts == top.statuses
+    # a group whose step is not known: only its own sessions, not the rig's other failures
+    store.observe("rig-3", _snapshot("u1", step=None))
+    store._upsert("u1", {"status": "failed"})
+    unknown = next(g for g in store.problems(found.since).groups if g.step is None)
+    page = store.query(rig="rig-3", experiment=unknown.experiment, step="", problems=True, since=found.since)
+    assert [s.run_id for s in page.items] == unknown.run_ids == ["u1"]
 
 
 def test_the_hub_api_serves_activity_and_problems(tmp_path: Path):
@@ -325,4 +331,6 @@ def test_the_hub_api_serves_activity_and_problems(tmp_path: Path):
     assert hub.get("/api/hub/sessions/problems").json()["groups"] == []
     too_long = (datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=40)).isoformat()
     assert hub.get("/api/hub/sessions/activity", params={"since": too_long}).status_code == 422
+    naive = (datetime.datetime.now(datetime.UTC) - datetime.timedelta(hours=1)).replace(tzinfo=None).isoformat()
+    assert [a["run_id"] for a in hub.get("/api/hub/sessions/activity", params={"since": naive}).json()] == ["r1"]
     store.close()
