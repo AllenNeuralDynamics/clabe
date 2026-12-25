@@ -43,14 +43,14 @@ parses to.
 
 ```python
 from clabe.stores import CompositeStore, Kind, LocalFileStore
-from clabe.aind.dataverse import DataverseStore
+from clabe.aind.curriculum import CurriculumStore
 
 RIG = Kind.from_rig(MyRigModel)
 SUGGESTION = Kind.from_trainer_state()
 
 store = CompositeStore(
     default=LocalFileStore(root=r"\\allen\aind\scratch\AindBehavior.db\MyProject"),
-    routes={"trainer_state": DataverseStore()},
+    routes={"trainer_state": CurriculumStore()},
 ).scoped(subject=session.subject)
 
 rig = store.resolve(RIG)  # asks the user when there is a choice
@@ -61,7 +61,7 @@ store.write(SUGGESTION, trainer_state)
 flowchart LR
   step["step"] -->|"resolve(RIG)"| C["CompositeStore"]
   C -->|rig, task| L["LocalFileStore<br/><small>JSON files</small>"]
-  C -->|trainer_state| D["DataverseStore"]
+  C -->|trainer_state| D["CurriculumStore"]
 ```
 
 | Method | Does |

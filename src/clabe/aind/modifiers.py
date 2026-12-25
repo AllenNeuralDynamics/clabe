@@ -18,7 +18,7 @@ class ByAnimalModifier(abc.ABC, Generic[TRig]):
     Injects per-animal state into a rig, and saves it back, through a [`Store`][clabe.stores.Store].
 
     The store decides where per-animal state lives, so the same modifier works against the config
-    library, Dataverse or an in-memory fake. The store is narrowed to ``subject`` on construction.
+    library, the curriculum API or an in-memory fake. The store is narrowed to ``subject`` on construction.
 
     Example:
         ```python
