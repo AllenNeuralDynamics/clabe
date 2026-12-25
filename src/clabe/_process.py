@@ -4,8 +4,13 @@ On Windows a process outlives the process that started it, so a run that ends (s
 Task Manager) would leave Bonsai and the like running, holding the rig's hardware. A run therefore puts itself in a
 job object (`contain_children`): Windows ends every process in it when the run's process ends. The few programs
 meant to outlive a run are started with `start_detached`, outside the job and the run's console.
+
+A command the run stops before its own end (cancelled, timed out) has the same problem: `Bonsai.exe` runs the workflow
+in a second process, which ending the first leaves running. Each command is therefore in a job of its own too
+(`exec_in_job`), inside the run's.
 """
 
+import asyncio
 import logging
 import os
 import subprocess
@@ -158,10 +163,26 @@ def popen_in_job(job: Job | None, args: Sequence[str] | str, **kwargs: Any) -> s
     """Starts ``args`` (as `subprocess.Popen`) already in ``job``: nothing it starts can escape it by being early."""
     if job is None or sys.platform != "win32":
         return subprocess.Popen(args, **kwargs)
-    import ctypes
-
     kwargs["creationflags"] = kwargs.get("creationflags", 0) | _CREATE_SUSPENDED
     process = subprocess.Popen(args, **kwargs)
+    _resume_in_job(job, process, args)
+    return process
+
+
+async def exec_in_job(job: Job | None, *args: str, **kwargs: Any) -> asyncio.subprocess.Process:
+    """`popen_in_job` for asyncio: starts ``args`` (as `asyncio.create_subprocess_exec`) already in ``job``."""
+    if job is None or sys.platform != "win32":
+        return await asyncio.create_subprocess_exec(*args, **kwargs)
+    kwargs["creationflags"] = kwargs.get("creationflags", 0) | _CREATE_SUSPENDED
+    process = await asyncio.create_subprocess_exec(*args, **kwargs)
+    _resume_in_job(job, process._transport.get_extra_info("subprocess"), args)  # type: ignore[attr-defined]
+    return process
+
+
+def _resume_in_job(job: Job, process: subprocess.Popen, args: Sequence[str] | str) -> None:
+    """Adds ``process``, started suspended, to ``job`` and lets it run (outside the job if Windows refused)."""
+    import ctypes
+
     handle = int(process._handle)  # type: ignore[attr-defined]  # the Windows process handle Popen keeps
     try:
         job.add(handle)
@@ -169,7 +190,20 @@ def popen_in_job(job: Job | None, args: Sequence[str] | str, **kwargs: Any) -> s
         logger.warning("%s is not in its job: %s", args, exc)
     finally:
         ctypes.WinDLL("ntdll").NtResumeProcess(ctypes.c_void_p(handle))
-    return process
+
+
+def command_job() -> Job | None:
+    """A job for one command, to end it with everything it started. ``None`` off Windows or when Windows refused.
+
+    Letting go of it ends nothing: what a command that finished left open stays, until the run ends.
+    """
+    if sys.platform != "win32":
+        return None
+    try:
+        return Job(kill_on_close=False)
+    except OSError as exc:
+        logger.warning("Stopping this command may leave the processes it starts running: %s", exc)
+        return None
 
 
 def start_detached(args: Sequence[str], **kwargs: Any) -> subprocess.Popen:
