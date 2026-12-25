@@ -3,7 +3,7 @@ import os
 import subprocess
 from typing import TYPE_CHECKING, Any
 
-from .._process import start_detached
+from .._process import Job, command_job, exec_in_job, start_detached
 from ..runnable import runnable
 from ._base import AsyncExecutor, Command, CommandResult, Executor
 
@@ -165,7 +165,17 @@ class AsyncLocalExecutor(AsyncExecutor):
             result = await executor.run_async(cmd)
             ```
         """
-        proc = await asyncio.create_subprocess_exec(
+        job = command_job()
+        try:
+            return await self._run_in_job(command, job)
+        finally:
+            if job is not None:
+                job.close()
+
+    async def _run_in_job(self, command: Command, job: Job | None) -> CommandResult:
+        """Runs ``command`` in ``job``. Cancelled or timed out, it is stopped with every process it started."""
+        proc = await exec_in_job(
+            job,
             *command.cmd,
             cwd=self.cwd,
             env=self.env,
@@ -177,13 +187,15 @@ class AsyncLocalExecutor(AsyncExecutor):
         try:
             stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=self.timeout)
         except TimeoutError as exc:
+            if job is not None:
+                job.terminate()
             proc.kill()
             await proc.wait()
             assert self.timeout is not None
             raise subprocess.TimeoutExpired(" ".join(command.cmd), self.timeout) from exc
         except asyncio.CancelledError:
             # e.g. the run was aborted: stop the process rather than leave it running
-            await _stop_process(proc, self.stop_timeout)
+            await _stop_process(proc, job, self.stop_timeout)
             raise
 
         if proc.returncode is None:
@@ -199,8 +211,10 @@ class AsyncLocalExecutor(AsyncExecutor):
         return command_result
 
 
-async def _stop_process(proc: asyncio.subprocess.Process, timeout: float) -> None:
-    """Asks ``proc`` to exit, then kills it if it has not within ``timeout`` seconds."""
+async def _stop_process(proc: asyncio.subprocess.Process, job: Job | None, timeout: float) -> None:
+    """Ends every process in ``job``, asks ``proc`` to exit, then kills it if it has not within ``timeout`` seconds."""
+    if job is not None:  # Windows only, where `Process.terminate` kills as well: nothing gets less time to exit
+        job.terminate()
     if proc.returncode is not None:
         return
     try:

@@ -1,5 +1,6 @@
 """A run takes the processes it started with it; the few started to outlive it stay (Windows job objects)."""
 
+import asyncio
 import json
 import subprocess
 import sys
@@ -157,6 +158,38 @@ def test_a_process_started_in_a_job_cannot_start_children_outside_it(tmp_path):
     finally:
         parent.kill()
         job.close()
+
+
+@pytest.mark.parametrize("ended_by", ["cancel", "timeout"])
+def test_a_stopped_command_takes_the_processes_it_started_with_it(tmp_path, ended_by):
+    """As Bonsai.exe, which runs the workflow in a second process."""
+    from clabe.apps import AsyncLocalExecutor
+    from clabe.apps._base import Command, identity_parser
+
+    out = tmp_path / "child.txt"
+    script = (
+        _write(out) + f"import subprocess, time; p = subprocess.Popen({_SLEEP!r}); write(str(p.pid)); time.sleep(60)"
+    )
+    executor = AsyncLocalExecutor(timeout=5 if ended_by == "timeout" else None)
+
+    async def run() -> int:
+        command = Command(cmd=[sys.executable, "-c", script], output_parser=identity_parser)
+        task = asyncio.ensure_future(executor.run_async(command))
+        child = int(await asyncio.to_thread(_written, out))
+        assert pid_alive(child)
+        started = time.monotonic()
+        if ended_by == "cancel":
+            task.cancel()
+        with pytest.raises(asyncio.CancelledError if ended_by == "cancel" else subprocess.TimeoutExpired):
+            await task
+        assert time.monotonic() - started < 30, "it waited for the child, which holds its output, to end by itself"
+        return child
+
+    child = asyncio.run(run())
+    try:
+        assert _wait_dead(child), "the command's child outlived it"
+    finally:
+        _kill(child)
 
 
 def test_a_job_that_does_not_end_with_its_owner_leaves_its_processes_when_let_go():
