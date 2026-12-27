@@ -251,6 +251,362 @@
   color: #f3f0e9;
 }
 
+/* The home page's map: what is on a rig, in a frame, and who reaches it from outside. */
+.clabe-map {
+  --map-card: var(--clabe-card);
+  --map-line: var(--clabe-line);
+  --map-ink: var(--clabe-navy);
+  --map-muted: var(--clabe-muted);
+  --map-run: var(--clabe-navy);
+  --map-pad: 1rem;
+  display: grid;
+  grid-template: auto auto / minmax(0, 1fr) 5.5rem 9rem;
+  row-gap: 1rem;
+  margin: 2rem 0;
+  font-size: 0.75rem;
+  line-height: 1.35;
+}
+
+[data-md-color-scheme="slate"] .clabe-map {
+  --map-card: #18212c;
+  --map-line: #334152;
+  --map-ink: #cfd5da;
+  --map-muted: #9aa5b0;
+  --map-run: #243244;
+}
+
+.md-typeset .clabe-map p,
+.md-typeset .clabe-map ol,
+.md-typeset .clabe-map li {
+  margin: 0;
+}
+
+.md-typeset .clabe-map small {
+  display: block;
+  font-size: 0.65rem;
+  opacity: 1;
+  color: var(--map-muted);
+}
+
+.md-typeset .clabe-map a {
+  color: inherit;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.md-typeset .clabe-map a:hover {
+  text-decoration: underline;
+  text-decoration-color: var(--clabe-lime);
+  text-decoration-thickness: 2px;
+}
+
+.clabe-map__rig {
+  grid-row: 1 / 3;
+  display: grid;
+  grid-template: subgrid / 8.5rem 5.5rem minmax(0, 1fr);
+  position: relative;
+  padding: var(--map-pad);
+  border: 1px solid var(--map-line);
+  border-radius: 1rem;
+}
+
+/* On the frame's edge, as the legend of a form. */
+.md-typeset .clabe-map__place {
+  position: absolute;
+  top: -0.6rem;
+  left: 1.4rem;
+  padding: 0 0.5rem;
+  background-color: var(--md-default-bg-color);
+  color: var(--map-muted);
+}
+
+.clabe-map__box {
+  align-content: center;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--map-line);
+  border-radius: 0.5rem;
+  background-color: var(--map-card);
+}
+
+.clabe-map__source,
+.clabe-map__start {
+  grid-row: 1;
+  align-self: start;
+  margin-top: 0.9rem !important;
+}
+
+.clabe-map__records,
+.clabe-map__save {
+  grid-row: 1;
+  align-self: end;
+  margin-bottom: 0.9rem !important;
+}
+
+.clabe-map__source,
+.clabe-map__records {
+  grid-column: 1;
+}
+
+.clabe-map__start,
+.clabe-map__save {
+  grid-column: 2;
+}
+
+/* Their lines at the middle of the boxes. */
+.clabe-map__start {
+  margin-top: 1.35rem !important;
+}
+
+.clabe-map__save {
+  margin-bottom: 2.45rem !important;
+}
+
+/* The run: the hero's navy, its steps marked with the wordmark's slash. */
+.clabe-map__run {
+  grid-area: 1 / 3;
+  padding: 1rem 1.2rem;
+  border-radius: 0.5rem;
+  background-color: var(--map-run);
+  color: #f3f0e9;
+}
+
+.clabe-map__title {
+  font-size: 1rem;
+  letter-spacing: -0.02em;
+}
+
+.md-typeset .clabe-map__run ol {
+  margin-top: 0.5rem;
+  padding: 0;
+  list-style: none;
+}
+
+.md-typeset .clabe-map__run li {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  margin: 0 !important;
+  padding: 0.2rem 0;
+  color: #9aa5b0;
+}
+
+.clabe-map__run li::before {
+  content: "";
+  width: 0.3rem;
+  height: 0.95rem;
+  margin-left: 0.2rem;
+  transform: skewX(-18deg);
+  box-shadow: inset 0 0 0 1.5px #6b7889;
+}
+
+.md-typeset .clabe-map__run li.done,
+.md-typeset .clabe-map__run li.now {
+  color: #f3f0e9;
+}
+
+.clabe-map__run li.done::before {
+  background-color: var(--clabe-lime);
+  box-shadow: none;
+}
+
+.md-typeset .clabe-map__run li.now {
+  font-weight: 700;
+}
+
+.clabe-map__run li.now::before {
+  box-shadow: inset 0 0 0 1.5px var(--clabe-lime);
+}
+
+.md-typeset .clabe-map__run li small {
+  padding: 0.05rem 0.5rem;
+  border-radius: 999px;
+  background-color: var(--clabe-lime);
+  color: #000000;
+  font-weight: 500;
+}
+
+.clabe-map__daemon {
+  grid-area: 2 / 1 / 3 / -1;
+}
+
+.clabe-map__clients {
+  grid-area: 1 / 3;
+  align-self: center;
+  display: grid;
+  gap: 0.5rem;
+  margin-top: var(--map-pad);
+}
+
+.clabe-map__ask {
+  grid-area: 1 / 2;
+  align-self: center;
+}
+
+.clabe-map__follow {
+  grid-area: 2 / 2;
+  align-self: center;
+}
+
+.clabe-map__hub {
+  grid-area: 2 / 3;
+  margin-bottom: var(--map-pad) !important;
+  border: 1px dashed var(--map-muted);
+}
+
+/* A line with its label above, and a tip at the end it points to. */
+.clabe-map__link {
+  position: relative;
+  padding: 0 0.4rem 0.25rem;
+  color: var(--map-muted);
+  font-size: 0.65rem;
+  text-align: center;
+}
+
+.clabe-map__link::before,
+.clabe-map__link::after {
+  content: "";
+  position: absolute;
+}
+
+.clabe-map__link::before {
+  inset: auto 0.25rem 0;
+  border-bottom: 1.5px solid var(--map-ink);
+}
+
+.clabe-map__link::after,
+.clabe-map__link--both span::after {
+  width: 0.4rem;
+  height: 0.5rem;
+  right: 0.15rem;
+  bottom: calc(-0.25rem + 0.75px);
+  background-color: var(--map-ink);
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+
+.clabe-map__link--back::after,
+.clabe-map__link--both span::after {
+  right: auto;
+  left: 0.15rem;
+  transform: scaleX(-1);
+}
+
+.clabe-map__link--both span {
+  position: absolute;
+  inset: 100% 0 auto;
+  padding-top: 0.2rem;
+}
+
+.clabe-map__link--both span::after {
+  content: "";
+  position: absolute;
+  top: calc(-0.25rem - 0.75px);
+}
+
+/* From the run or the daemon, across the frame, to what is outside. */
+.clabe-map__ask,
+.clabe-map__follow {
+  margin-left: calc(-1 * var(--map-pad)) !important;
+  translate: 0 -50%;
+}
+
+.clabe-map__ask {
+  margin-top: var(--map-pad) !important;
+}
+
+.clabe-map__follow {
+  margin-bottom: var(--map-pad) !important;
+}
+
+/* Stacked where the page is narrow. */
+.md-content__inner:has(> .clabe-map) {
+  container-type: inline-size;
+}
+
+@container (max-width: 43rem) {
+  .clabe-map,
+  .clabe-map__rig {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+  }
+
+  .md-typeset .clabe-map__place {
+    right: 1.4rem;
+    left: auto;
+  }
+
+  .md-typeset .clabe-map :is(.clabe-map__box, .clabe-map__run) {
+    align-self: stretch;
+    margin: 0 !important;
+  }
+
+  .md-typeset .clabe-map__clients {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    order: -2;
+    margin: 0;
+    align-self: stretch;
+  }
+
+  .md-typeset .clabe-map .clabe-map__daemon {
+    margin-top: 1rem !important;
+  }
+
+  .md-typeset .clabe-map__link {
+    align-self: flex-start;
+    translate: none;
+    display: flex;
+    align-items: center;
+    height: 2.4rem;
+    margin: 0 0 0 1.6rem !important;
+    padding: 0 0 0 0.9rem;
+  }
+
+  .clabe-map__link::before {
+    inset: 0.2rem auto 0.2rem 0;
+    border: 0;
+    border-left: 1.5px solid var(--map-ink);
+  }
+
+  .clabe-map__link::after,
+  .clabe-map__link--back::after {
+    left: calc(-0.2rem + 0.75px);
+    right: auto;
+    bottom: 0.1rem;
+    transform: rotate(90deg);
+  }
+
+  .clabe-map__follow::after {
+    bottom: auto;
+    top: 0.1rem;
+    transform: rotate(-90deg);
+  }
+
+  /* Above the rig, so that each arrow joins its neighbours. */
+  .clabe-map__ask {
+    order: -1;
+  }
+
+  .clabe-map__link--both span {
+    position: static;
+    padding: 0;
+  }
+
+  .clabe-map__link--both span::before {
+    content: ", ";
+    white-space: pre;
+  }
+
+  .clabe-map__link--both span::after {
+    left: calc(-0.2rem + 0.75px);
+    top: 0.1rem;
+    transform: rotate(-90deg);
+  }
+
+  .clabe-map__save::after {
+    transform: rotate(90deg);
+  }
+}
+
 /* Grid cards: a coloured top edge, cycling the accents. */
 .md-typeset .grid.cards > ul > li {
   border-top: 4px solid var(--clabe-lime);
