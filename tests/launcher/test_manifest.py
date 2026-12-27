@@ -71,6 +71,20 @@ def test_the_manifest_collects_every_section(tmp_path, repo, monkeypatch):
     assert manifest.config.env["OTEL_EXPORTER_OTLP_HEADERS"] == "***"
 
 
+def test_the_declared_clabe_yml_is_listed(tmp_path, repo, monkeypatch):
+    (repo / "pyproject.toml").write_text('[tool.clabe]\nconfig = "settings/rig.yml"\n')
+    config = repo / "settings" / "rig.yml"
+    config.parent.mkdir()
+    config.write_text("watchdog: {}\n")
+    monkeypatch.setenv("PROGRAMDATA", str(tmp_path))
+    monkeypatch.chdir(repo)
+    launcher = _launcher(tmp_path, repository=None)
+
+    manifest = collect_manifest(launcher, _one_step(), run_id="r1", directory=launcher.temp_dir)
+
+    assert manifest.config.clabe_yml_files == {str(config.resolve()): _manifest._file_sha256(config)}
+
+
 def test_a_dirty_repository_saves_its_diff_capped_in_size(tmp_path, repo, monkeypatch):
     (repo / "a.txt").write_text("two\n")
     (repo / "new.txt").write_text("x")

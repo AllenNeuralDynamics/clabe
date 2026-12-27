@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..repository import GitRepositoryMetadata
-from ..settings import KNOWN_CONFIG_FILES
+from ..settings import config_files
 from ..utils import get_computer_name
 
 if TYPE_CHECKING:
@@ -358,7 +358,7 @@ def _mask_settings(settings: dict[str, Any]) -> dict[str, Any]:
 
 def _config(launcher: "Launcher") -> ConfigInfo:
     """The ``config`` section; secret-looking settings and environment variables are masked."""
-    paths = [Path(p) for p in KNOWN_CONFIG_FILES]
+    paths = config_files()
     if launcher.settings.clabe_yml is not None:
         paths.append(Path(launcher.settings.clabe_yml))
     env = {

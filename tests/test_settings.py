@@ -1,3 +1,4 @@
+import logging
 import threading
 import typing as t
 from pathlib import Path
@@ -6,9 +7,9 @@ import pydantic
 import pytest
 from pydantic_settings import CliApp
 
-from clabe import settings as clabe_settings
+from clabe._project import ProjectError
 from clabe.launcher import LauncherCliArgs
-from clabe.settings import ServiceSettings, get_clabe_yml, override_clabe_yml, set_clabe_yml
+from clabe.settings import ServiceSettings, config_files, get_clabe_yml, override_clabe_yml, set_clabe_yml
 
 
 class _MySettings(ServiceSettings):
@@ -18,11 +19,20 @@ class _MySettings(ServiceSettings):
     port: int = 8080
 
 
+def _declare(root: Path, *lines: str) -> None:
+    (root / "pyproject.toml").write_text("\n".join(["[tool.clabe]", *lines]), encoding="utf-8")
+
+
 @pytest.fixture(autouse=True)
 def _isolated_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    local = tmp_path / "local.yml"
-    shared = tmp_path / "shared.yml"
-    monkeypatch.setattr(clabe_settings, "KNOWN_CONFIG_FILES", [str(local), str(shared)])
+    """A repository declaring settings/rig.yml, as the working directory, and an empty %PROGRAMDATA%."""
+    local = tmp_path / "repo" / "settings" / "rig.yml"
+    local.parent.mkdir(parents=True)
+    _declare(tmp_path / "repo", 'config = "settings/rig.yml"')
+    shared = tmp_path / "programdata" / "clabe.yml"
+    shared.parent.mkdir()
+    monkeypatch.setenv("PROGRAMDATA", str(shared.parent))
+    monkeypatch.chdir(tmp_path / "repo")
     set_clabe_yml(None)
     yield local, shared
     set_clabe_yml(None)
@@ -48,7 +58,7 @@ def test_missing_section_is_ignored():
 
 
 def test_in_memory_beats_every_file(_isolated_config):
-    """--clabe-yml (the in-memory document) first, then ./local/clabe.yml, then %PROGRAMDATA%/clabe.yml."""
+    """--clabe-yml (the in-memory document) first, then the declared file, then %PROGRAMDATA%/clabe.yml."""
     local, shared = _isolated_config
     shared.write_text("my_service:\n  port: 1111\n  host: shared-host\n")
     local.write_text("my_service:\n  port: 3333\n")
@@ -58,20 +68,69 @@ def test_in_memory_beats_every_file(_isolated_config):
 
 
 def test_environment_variables_are_prefixed_and_rank_below_the_files(_isolated_config, monkeypatch):
-    local, _ = _isolated_config
+    _, shared = _isolated_config
     monkeypatch.setenv("PORT", "1")  # an unrelated variable never reaches clabe
     assert _MySettings().port == 8080
     monkeypatch.setenv("CLABE_MY_SERVICE_PORT", "4444")
     assert _MySettings().port == 4444
-    local.write_text("my_service:\n  port: 3333\n")
+    shared.write_text("my_service:\n  port: 3333\n")
     assert _MySettings().port == 3333
 
 
-def test_the_repository_clabe_yml_is_not_read(monkeypatch):
-    monkeypatch.undo()  # the real list, not the isolated one
-    from clabe.settings import KNOWN_CONFIG_FILES
+def test_the_declared_file_is_found_from_a_subfolder(_isolated_config, monkeypatch):
+    local, shared = _isolated_config
+    local.write_text("my_service:\n  port: 3333\n")
+    nested = local.parents[1] / "submodule" / "src"
+    nested.mkdir(parents=True)
+    (nested.parent / "pyproject.toml").write_text('[project]\nname = "nested"\n')
+    monkeypatch.chdir(nested)
+    assert config_files() == [local.resolve(), shared]
+    assert _MySettings().port == 3333
 
-    assert "./clabe.yml" not in KNOWN_CONFIG_FILES and KNOWN_CONFIG_FILES[0] == "./local/clabe.yml"
+
+@pytest.mark.parametrize("pyproject", [None, '[project]\nname = "x"\n', "[tool.clabe]\n"])
+def test_local_clabe_yml_is_read_when_none_is_declared(_isolated_config, caplog, pyproject):
+    _, shared = _isolated_config
+    Path("pyproject.toml").unlink()
+    if pyproject is not None:
+        Path("pyproject.toml").write_text(pyproject)
+    caplog.set_level(logging.WARNING, logger="clabe.settings")
+    assert _MySettings().port == 8080
+    assert not caplog.records  # only a declared file has to exist
+    Path("local").mkdir()
+    Path("local/clabe.yml").write_text("my_service:\n  port: 3333\n")
+    assert config_files() == [Path.cwd() / "local" / "clabe.yml", shared]
+    assert _MySettings().port == 3333
+
+
+def test_a_declared_file_replaces_local_clabe_yml(_isolated_config):
+    Path("local").mkdir()
+    Path("local/clabe.yml").write_text("my_service:\n  port: 3333\n")
+    assert _MySettings().port == 8080
+
+
+def test_local_clabe_yml_is_found_from_a_subfolder(monkeypatch):
+    _declare(Path.cwd())
+    Path("local").mkdir()
+    Path("local/clabe.yml").write_text("my_service:\n  port: 3333\n")
+    Path("src").mkdir()
+    monkeypatch.chdir("src")
+    assert _MySettings().port == 3333
+
+
+@pytest.mark.parametrize("value", ["C:/rig.yml", "/rig.yml", "../x.yml"])
+def test_a_declared_file_outside_the_repository_is_refused(value):
+    _declare(Path.cwd(), f'config = "{value}"')
+    with pytest.raises(ProjectError, match=value):
+        _MySettings()
+
+
+def test_a_missing_declared_file_is_reported(_isolated_config, caplog):
+    local, _ = _isolated_config
+    caplog.set_level(logging.WARNING, logger="clabe.settings")
+    assert _MySettings().port == 8080
+    [record] = caplog.records
+    assert str(local.resolve()) in record.getMessage()
 
 
 def test_the_daemon_and_the_hub_read_only_their_environment(_isolated_config, monkeypatch):
