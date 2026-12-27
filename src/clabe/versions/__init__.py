@@ -1,7 +1,6 @@
 """Other versions of an experiment repository, each in a folder and environment of its own."""
 
 from ._hooks import VersionCancelled, VersionError
-from ._releases import label, release_names
 from ._store import Report, VersionInfo, VersionsSettings, VersionState, VersionStore, open_store, version_at
 
 __all__ = [
@@ -12,8 +11,6 @@ __all__ = [
     "VersionState",
     "VersionStore",
     "VersionsSettings",
-    "label",
     "open_store",
-    "release_names",
     "version_at",
 ]

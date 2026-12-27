@@ -1,30 +1,15 @@
-"""Finding tags and commits, and naming them."""
+"""Tags, commits and worktrees with `GitRepository`."""
 
 import itertools
 import subprocess
+import threading
 
-import httpx
 import pytest
+from git import GitCommandError
 
-from clabe.repository import GitRepository
-from clabe.versions import _git, _releases
-from clabe.versions._git import fetch
-from clabe.versions._releases import label, release_names
+from clabe.repository import CommandCancelled, GitRepository
 
 from .conftest import commit, git
-
-SHA = "c65ec6c0123456789012345678901234567890ab"
-
-
-class TestLabel:
-    def test_the_release_then_the_tag_then_the_short_commit(self):
-        assert label(SHA, "v1", "Spring release") == "Spring release"
-        assert label(SHA, "v1", None) == "v1"
-        assert label(SHA, None, None) == "c65ec6c"
-
-    def test_a_release_name_is_shown_as_written(self):
-        assert label(SHA, "v1", " v1  big [beta] ") == " v1  big [beta] "
-        assert label(SHA, "v1", "  ") == "v1"
 
 
 class TestResolve:
@@ -90,68 +75,42 @@ class TestTags:
         git(other, "tag", "-f", "moving")
         git(other, "tag", "fresh")
         git(other, "push", "-q", "-f", "origin", "moving", "fresh", "HEAD:refs/heads/side")
-        assert fetch(repository)
+        GitRepository(repository).fetch_origin()
         assert dict(GitRepository(repository).list_tags()) == {"moving": moved, "fresh": moved}
         assert (
             GitRepository(repository).resolve_commit("moving") == moved == git(repository, "rev-parse", "origin/side")
         )
 
-    def test_fetch_says_when_it_cannot(self, repository):
+    def test_a_fetch_that_fails_raises(self, repository):
         git(repository, "remote", "set-url", "origin", str(repository / "missing"))
-        assert not fetch(repository)
-        git(repository, "remote", "remove", "origin")
-        assert not fetch(repository)
+        with pytest.raises(GitCommandError, match="missing"):
+            GitRepository(repository).fetch_origin()
 
-    def test_a_git_that_hangs_is_ended(self, repository, monkeypatch):
-        monkeypatch.setattr(_git, "FETCH_TIMEOUT", 0.0)
-        assert not fetch(repository)
+    def test_a_fetch_that_hangs_is_ended(self, repository):
+        with pytest.raises(TimeoutError):
+            GitRepository(repository).fetch_origin(timeout=0.0)
 
 
-class TestReleaseNames:
-    @pytest.fixture
-    def github(self, repository, monkeypatch):
-        """What the stubbed API answers, page by page; records the addresses asked."""
-        git(repository, "remote", "set-url", "origin", "git@github.com:Org/Repo.git")
-        pages, asked = [], []
+class TestWorktrees:
+    def test_add_and_remove(self, repository, tmp_path):
+        old = git(repository, "rev-parse", "HEAD")
+        new = commit(repository, {"a.txt": "2"})
+        repo, folder, log = GitRepository(repository), tmp_path / "old", tmp_path / "git.log"
+        other = repo.add_worktree(folder, old, log=log)
+        assert other.head.is_detached and git(folder, "rev-parse", "HEAD") == old
+        assert git(repository, "rev-parse", "HEAD") == new
+        assert "> git worktree add" in log.read_text(encoding="utf-8")
+        repo.remove_worktree(folder)
+        assert not folder.exists()
+        with pytest.raises(GitCommandError):
+            repo.remove_worktree(folder)
 
-        def get(url, **kwargs):
-            asked.append((url, kwargs["params"]["page"]))
-            page = pages[kwargs["params"]["page"] - 1]
-            if isinstance(page, Exception):
-                raise page
-            return httpx.Response(200, json=page, request=httpx.Request("GET", url))
+    def test_what_git_said_is_in_the_error(self, repository, tmp_path):
+        with pytest.raises(GitCommandError, match="nope"):
+            GitRepository(repository).add_worktree(tmp_path / "x", "nope")
 
-        monkeypatch.setattr(httpx, "get", get)
-        return pages, asked
-
-    def test_by_tag_a_blank_name_counts_as_none(self, repository, github, tmp_path):
-        pages, asked = github
-        pages.append(
-            [{"tag_name": "1", "name": " One "}, {"tag_name": "2", "name": " "}, {"tag_name": "3", "name": None}]
-        )
-        assert release_names(repository, tmp_path / "c" / "releases.json") == {"1": " One "}
-        assert asked == [("https://api.github.com/repos/Org/Repo/releases", 1)]
-
-    def test_every_page_is_read(self, repository, github, tmp_path):
-        pages, _ = github
-        pages += [[{"tag_name": str(n), "name": f"R{n}"} for n in range(100)], [{"tag_name": "last", "name": "L"}]]
-        assert len(release_names(repository, tmp_path / "releases.json")) == 101
-
-    def test_offline_uses_the_last_answer(self, repository, github, tmp_path):
-        pages, _ = github
-        pages.append([{"tag_name": "1", "name": "One"}])
-        cache = tmp_path / "releases.json"
-        release_names(repository, cache)
-        for failure in (httpx.ConnectError("offline"), {"message": "rate limit"}):
-            pages[0] = failure
-            assert release_names(repository, cache) == {"1": "One"} == _releases.cached_names(cache)
-        cache.write_text("not json", encoding="utf-8")
-        assert release_names(repository, cache) == {}
-
-    @pytest.mark.parametrize(
-        "url", ["https://gitlab.com/a/b.git", "C:/somewhere/repo.git", "https://github.com.evil/a/b"]
-    )
-    def test_another_origin_asks_nothing(self, repository, github, tmp_path, url):
-        git(repository, "remote", "set-url", "origin", url)
-        assert release_names(repository, tmp_path / "releases.json") == {}
-        assert github[1] == []
+    def test_cancelled(self, repository, tmp_path):
+        cancelled = threading.Event()
+        cancelled.set()
+        with pytest.raises(CommandCancelled):
+            GitRepository(repository).add_worktree(tmp_path / "x", "HEAD", cancelled=cancelled)

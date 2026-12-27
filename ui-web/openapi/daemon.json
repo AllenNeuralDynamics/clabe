@@ -1245,21 +1245,9 @@
             "title": "Error"
           },
           "label": {
-            "description": "Its release's name, else its tag, else its short commit",
+            "description": "Its tag, else its short commit",
             "title": "Label",
             "type": "string"
-          },
-          "release": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The name of its release",
-            "title": "Release"
           },
           "state": {
             "$ref": "#/components/schemas/VersionState",

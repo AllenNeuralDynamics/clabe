@@ -211,7 +211,6 @@ public sealed record VersionInfo(
     [property: JsonPropertyName("label")] string Label,
     [property: JsonPropertyName("state")] string State,
     [property: JsonPropertyName("tag")] string? Tag = null,
-    [property: JsonPropertyName("release")] string? Release = null,
     [property: JsonPropertyName("error")] string? Error = null);
 
 /// <summary>The versions of a repository.</summary>

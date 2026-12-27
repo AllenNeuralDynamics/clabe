@@ -27,7 +27,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import ClassVar, Literal, NamedTuple
 
-from git import GitCommandError
+from git import GitError
 from pydantic import BaseModel, Field, ValidationError
 
 from .._project import ProjectConfig, ProjectError, parse_project, read_project
@@ -35,9 +35,8 @@ from ..launcher._session_lock import SessionAlreadyRunningError, single_session_
 from ..settings import DEFAULT_CONFIG, EnvSettings
 from ..workflow import ExperimentListing
 from . import _files
-from ._git import add_worktree, fetch, git_errors, open_repository, toplevel
+from ._git import git_errors, open_repository, toplevel
 from ._hooks import VersionCancelled, VersionError, check, run, said, script_command
-from ._releases import cached_names, label, release_names
 
 logger = logging.getLogger(__name__)
 
@@ -70,8 +69,7 @@ class VersionInfo(BaseModel):
 
     commit: str
     tag: str | None = None
-    release: str | None = Field(default=None, description="The name of its release")
-    label: str = Field(description="Its release's name, else its tag, else its short commit")
+    label: str = Field(description="Its tag, else its short commit")
     state: VersionState = Field(
         description="prod: the repository itself; ready: can be started; new: needs preparing; preparing; broken"
     )
@@ -158,9 +156,9 @@ class VersionStore:
             raise VersionError(str(exc)) from exc
 
     def refresh(self) -> None:
-        """Asks ``origin`` for its tags, branches and release names; without a network, nothing changes."""
-        fetch(self.repository)
-        release_names(self.repository, self._names)
+        """Asks ``origin`` for its tags and branches; without a network, nothing changes."""
+        with contextlib.suppress(GitError, OSError):
+            self._git.fetch_origin()
         self._fetched_at = time.monotonic()
 
     def head(self) -> str:
@@ -185,15 +183,12 @@ class VersionStore:
             commit = self._resolve(ref)
         info = self.info(commit)
         if self._is_tag(ref):
-            release = cached_names(self._names).get(ref.strip())
-            info = info.model_copy(
-                update={"tag": ref.strip(), "release": release, "label": label(commit, ref.strip(), release)}
-            )
+            info = info.model_copy(update={"tag": ref.strip(), "label": ref.strip()})
         return info
 
     def info(self, commit: str) -> VersionInfo:
         """The version of a full commit."""
-        return self._info(commit, *self._labels().get(commit, (None, None)), prod=commit == self.head())
+        return self._info(commit, self._tag_of().get(commit), prod=commit == self.head())
 
     def path(self, commit: str) -> Path:
         """The checkout of a version; the repository for prod's commit."""
@@ -219,24 +214,19 @@ class VersionStore:
         """Whether ``ref`` is the name of a tag."""
         return any(tag == ref.strip() for tag, _ in self._tags())
 
-    def _labels(self) -> dict[str, tuple[str, str | None]]:
-        """The tag and release name of each tagged commit: a tag with a release first."""
-        return self._best(self._tags())
+    def _tag_of(self) -> dict[str, str]:
+        """The newest tag of each tagged commit."""
+        return self._newest(self._tags())
 
-    def _best(self, tags: list[tuple[str, str]]) -> dict[str, tuple[str, str | None]]:
-        """`_labels`, from ``tags``."""
-        names = cached_names(self._names)
-        best: dict[str, tuple[str, str | None]] = {}
-        for tag, commit in sorted(tags, key=lambda item: item[0] not in names):
-            best.setdefault(commit, (tag, names.get(tag)))
-        return best
+    @staticmethod
+    def _newest(tags: list[tuple[str, str]]) -> dict[str, str]:
+        """`_tag_of`, from ``tags``."""
+        return {commit: tag for tag, commit in reversed(tags)}
 
-    def _info(self, commit: str, tag: str | None, release: str | None, *, prod: bool) -> VersionInfo:
+    def _info(self, commit: str, tag: str | None, *, prod: bool) -> VersionInfo:
         """A version with its state now."""
         state, error = (VersionState.PROD, None) if prod else self._state(commit)
-        return VersionInfo(
-            commit=commit, tag=tag, release=release, label=label(commit, tag, release), state=state, error=error
-        )
+        return VersionInfo(commit=commit, tag=tag, label=tag or commit[:7], state=state, error=error)
 
     def _state(self, commit: str, *, mine: bool = False) -> tuple[VersionState, str | None]:
         """A version's state and what is wrong with it; ``mine``: its lock is held here."""
@@ -355,11 +345,6 @@ class VersionStore:
 
     # --- how --------------------------------------------------------------------------------------------
 
-    @property
-    def _names(self) -> Path:
-        """Where the release names are kept."""
-        return self._root / "releases.json"
-
     def _folder(self, commit: str) -> Path:
         """The folder of a version."""
         return self._root / commit[:12]
@@ -379,7 +364,7 @@ class VersionStore:
 
     def _label(self, commit: str) -> str:
         """What a version is called."""
-        return label(commit, *self._labels().get(commit, (None, None)))
+        return self._tag_of().get(commit) or commit[:7]
 
     def _write(
         self,
@@ -457,7 +442,8 @@ class VersionStore:
         checkout = self._checkout(commit)
 
         def check_out() -> None:
-            add_worktree(self.repository, checkout, commit, log, cancelled)
+            with git_errors(log):
+                self._git.add_worktree(checkout, commit, log=log, cancelled=cancelled)
             self._write(commit, "preparing", config=self._copy_config(commit))
 
         return [
@@ -553,8 +539,8 @@ class VersionStore:
         if not folder.exists():
             return
         away = _files.move_away(folder)
-        with contextlib.suppress(GitCommandError):  # git does not know it
-            self._git.git.worktree("remove", "--force", str(folder / self.repository.name))
+        with contextlib.suppress(GitError):  # git does not know it
+            self._git.remove_worktree(folder / self.repository.name)
         self._discard(away)
 
     def _discard(self, away: Path) -> None:
@@ -587,11 +573,10 @@ class VersionStore:
         if refresh:
             self.refresh()
         tags, head = self._tags(), self.head()
-        names = self._best(tags)
+        names = self._newest(tags)
         kept = [record.commit for folder in self._folders() if (record := read_record(folder)) is not None]
         return [
-            self._info(c, *names.get(c, (None, None)), prod=c == head)
-            for c in dict.fromkeys([head, *(c for _, c in tags), *kept])
+            self._info(c, names.get(c), prod=c == head) for c in dict.fromkeys([head, *(c for _, c in tags), *kept])
         ]
 
 

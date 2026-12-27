@@ -60,14 +60,12 @@ class TestList:
         assert not store.tagged() and len(store.list()) == 1
         assert [v.label for v in store.list(refresh=True)][1:] == ["v1"]
 
-    def test_release_names_are_kept_for_a_rig_that_is_offline(self, rig):
+    def test_a_rig_that_is_offline_keeps_its_versions(self, rig):
         first = rig.release("v1")
-        store = rig.store()
-        store._root.mkdir(parents=True)
-        store._names.write_text(json.dumps({"v1": "Spring"}), encoding="utf-8")
         rig.prepare(first)
         git(rig.repository, "remote", "set-url", "origin", str(rig.tmp / "gone"))
-        assert _states(rig.store())["Spring"] is READY
+        store = rig.store()
+        assert _states(store)["v1"] is READY
         assert store.find("v1").state is READY and store.ready_to_start(first).is_dir()
 
     def test_a_tag_and_its_commit_are_one_version(self, rig):

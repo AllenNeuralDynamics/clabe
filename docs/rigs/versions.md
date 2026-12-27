@@ -22,7 +22,7 @@ prepare = "scripts/deploy.ps1"   # makes a checkout runnable
 
 ## Choose a version
 
-Every launch starts on prod. A version shows its release's name, else its tag, else its short commit.
+Every launch starts on prod. A version shows its tag, else its short commit.
 
 - **In the terminal**: on the experiment screen (shown when the repository has tags), press ++v++, choose a version, and it opens in the same window.
 - **On the rig's page or the hub**: use the **Version** list of the repository, then **Start**.
