@@ -58,8 +58,8 @@ class LauncherCliArgs(ServiceSettings, cli_prog_name="clabe", cli_kebab_case=Tru
     )
     clabe_yml: FilePath | None = Field(
         default=None,
-        description="Path to a clabe.yml file to load in addition to the known config files. "
-        "It ranks right after ./local/clabe.yml and is applied to all service settings created after parsing.",
+        description="Path to a clabe.yml file to load in addition to the repository's and the rig's. "
+        "It ranks above both and is applied to all service settings created after parsing.",
     )
 
     @model_validator(mode="after")

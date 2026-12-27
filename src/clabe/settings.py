@@ -11,22 +11,12 @@ from pathlib import Path
 
 import pydantic_settings as ps
 
+from ._project import find_root, read_project
+
 logger = logging.getLogger(__name__)
 
 #: Where the launcher keeps temporary files, relative to the working directory.
 TMP_DIR = ".cache"
-
-PROGRAMDATA_DIR = os.environ.get("PROGRAMDATA", "C:/ProgramData")
-
-#: The clabe.yml files, highest priority first.
-KNOWN_CONFIG_FILES: list[str] = [
-    "./local/clabe.yml",
-    str(Path(PROGRAMDATA_DIR) / "clabe.yml"),
-]
-
-for _rank, _file in enumerate(KNOWN_CONFIG_FILES):
-    if Path(_file).exists():
-        logger.debug("Found config file: %s with rank priority %s", _file, _rank)
 
 # Sentinel set by `override_clabe_yml(None)` to disable the in-memory document inside a block
 _NO_CONFIG: t.Mapping[str, t.Any] = {}
@@ -37,13 +27,34 @@ _context_config: contextvars.ContextVar[t.Mapping[str, t.Any] | None] = contextv
 )
 
 
+def config_files() -> list[Path]:
+    """
+    The clabe.yml files settings are read from, highest priority first; they may not exist.
+
+    Returns:
+        The file declared as ``config`` in the repository's ``[tool.clabe]``, if any, then ``%PROGRAMDATA%/clabe.yml``.
+
+    Raises:
+        ProjectError: The repository's ``[tool.clabe]`` cannot be used.
+    """
+    files = [Path(os.environ.get("PROGRAMDATA", "C:/ProgramData")) / "clabe.yml"]
+    root = find_root()
+    declared = read_project(root).config if root else None
+    if root and declared:
+        path = root / declared
+        if not path.is_file():
+            logger.warning("The clabe.yml that %s declares does not exist: %s", root / "pyproject.toml", path)
+        files.insert(0, path)
+    return files
+
+
 def set_clabe_yml(config: t.Mapping[str, t.Any] | None) -> None:
     """
     Installs a process-wide, in-memory configuration document.
 
     The document has the same shape as a clabe.yml file (top-level keys are ``__yml_section__`` names) and is
-    consulted by every `ServiceSettings` subclass constructed afterwards. It takes priority over all
-    known config files except ``./local/clabe.yml``. Settings objects created before this call are not affected.
+    consulted by every `ServiceSettings` subclass constructed afterwards. It takes priority over
+    every clabe.yml file. Settings objects created before this call are not affected.
 
     Args:
         config: The configuration document, e.g. fetched from a database. ``None`` clears it.
@@ -161,8 +172,8 @@ class ServiceSettings(ps.BaseSettings, abc.ABC):
 
     This class provides automatic YAML configuration loading using pydantic-settings. Highest priority first: keyword
     arguments, the in-memory document (``--clabe-yml``, `set_clabe_yml` or `override_clabe_yml`),
-    ``./local/clabe.yml``, ``%PROGRAMDATA%/clabe.yml``, then environment variables named
-    ``CLABE_<SECTION>_<FIELD>`` (e.g. ``CLABE_WATCHDOG_JOB_TYPE``; ``CLABE_<FIELD>`` without a section).
+    the file declared as ``config`` in the repository's ``[tool.clabe]``, ``%PROGRAMDATA%/clabe.yml``, then environment
+    variables named ``CLABE_<SECTION>_<FIELD>`` (e.g. ``CLABE_WATCHDOG_JOB_TYPE``; ``CLABE_<FIELD>`` without a section).
 
     Attributes:
         __yml_section__: Optional class variable to override the config section name
@@ -225,7 +236,7 @@ class ServiceSettings(ps.BaseSettings, abc.ABC):
         """
         yaml_sources = [
             _SafeYamlSettingsSource(settings_cls, yaml_file=p, yaml_config_section=cls.__yml_section__)
-            for p in KNOWN_CONFIG_FILES
+            for p in config_files()
         ]
         # The in-memory document (--clabe-yml) ranks above every file
         return (
