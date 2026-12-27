@@ -1,13 +1,15 @@
 """A checkout of this repository on another machine, reached through its clabe daemon."""
 
+import asyncio
 import atexit
 import logging
 import os
 import socket
 import tempfile
+import threading
 import time
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from typing import TYPE_CHECKING, Any, Self
 from urllib.parse import urlparse
@@ -15,18 +17,21 @@ from urllib.parse import urlparse
 from aind_behavior_services import Session
 
 from .. import __version__
-from ..apps import Command, CommandResult, identity_parser
+from ..apps import Command, CommandError, CommandResult, identity_parser
 from ..daemon._install import TASK_NAME, start_task
 from ..repository import GitRepository, GitRepositoryMetadata
-from ._client import WorkerClient, WorkerClientSettings
+from ._client import WorkerClient, WorkerClientSettings, WorkerError
 from ._executor import RemoteExecutor
-from ._models import DEFAULT_PORT, JobSummary, WorkerInfo
+from ._models import DEFAULT_PORT, Checkout, JobSummary, WorkerInfo
 from ._provenance import record_worker
 
 if TYPE_CHECKING:
     from ..workflow import RunStatus
 
 logger = logging.getLogger(__name__)
+
+#: Seconds `RemoteRepository.verify` may take.
+VERIFY_TIMEOUT = 600.0
 
 
 class RepositoryMismatchError(RuntimeError):
@@ -140,6 +145,7 @@ class RemoteRepository:
         self.local_path = local_path
         self.data_roots = {PureWindowsPath(local): PureWindowsPath(unc) for local, unc in (data_roots or {}).items()}
         self._info: WorkerInfo | None = None
+        self._checkout: Checkout | None = None
         self._shares: dict[PureWindowsPath, PureWindowsPath] | None = None
         self._session: Session | None = None
         self._data_directory: PurePath | None = None
@@ -182,14 +188,19 @@ class RemoteRepository:
         return host
 
     def info(self, refresh: bool = False) -> WorkerInfo:
-        """Returns the remote worker's information, fetching it on first use or when ``refresh`` is True."""
+        """Returns the remote worker's information, for the checkout `verify` chose, fetching it on first use or when
+        ``refresh`` is True."""
         if self._info is None or refresh:
             self._info = self.client.info()
+        if self._checkout is not None:
+            return self._info.model_copy(
+                update={"working_dir": self._checkout.path, "python_executable": self._checkout.python_executable}
+            )
         return self._info
 
     @property
     def path(self) -> str:
-        """Path of the repository on the remote machine."""
+        """Path, on the remote machine, of the checkout commands run in."""
         return self._path or self.info().working_dir
 
     def lease(self, run_id: str | None = None) -> None:
@@ -273,19 +284,57 @@ class RemoteRepository:
                 return
         raise TimeoutError(f"The daemon on {self.host} did not respond within {timeout} seconds of starting it")
 
-    def verify(self, allow_dirty: bool = False) -> None:
-        """Checks that the remote repository runs the same code as the local one.
+    def verify(self, allow_dirty: bool = False, *, checkout: bool = True, timeout: float = VERIFY_TIMEOUT) -> None:
+        """Makes the remote machine run the same code as this one, and checks that it does.
 
-        Compares the worker's repository path, and the repository URL and commit of the repository and each
-        submodule. Because the lockfile is tracked, a matching clean commit also implies the same locked
-        dependencies. A different clabe version of the daemon is only warned about.
+        With ``checkout``, commands run from then on in a checkout of the local commit: the remote repository when it is
+        on it, else a version of it, prepared there if needed. The remote repository itself is never changed. Call it
+        before running anything else there.
+
+        Then compares the repository URL and commit of the repository and each submodule. Because the lockfile is
+        tracked, a matching clean commit also implies the same locked dependencies. A different clabe version of the
+        daemon is only warned about.
 
         Args:
-            allow_dirty: Whether to accept uncommitted changes in the remote repository.
+            allow_dirty: Whether to accept uncommitted changes in the remote checkout.
+            checkout: Whether to use another checkout when the remote repository is on another commit; if False, or
+                when this was given a ``path``, it is only compared.
+            timeout: Seconds it may take in all. What still runs there is then stopped.
 
         Raises:
-            RepositoryMismatchError: Listing every difference found.
+            RepositoryMismatchError: Listing every difference found, or why the commit cannot be run there.
+            TimeoutError: It took longer than ``timeout``.
+            WorkerError: 423 if another run holds the machine, 409 if it runs an experiment of its own.
         """
+        self._verify(allow_dirty, checkout, timeout, threading.Event())
+
+    async def verify_async(
+        self, allow_dirty: bool = False, *, checkout: bool = True, timeout: float = VERIFY_TIMEOUT
+    ) -> None:
+        """Asynchronous `verify`; cancelling it stops what it started there."""
+        cancelled = threading.Event()
+        work = asyncio.create_task(asyncio.to_thread(self._verify, allow_dirty, checkout, timeout, cancelled))
+        try:
+            await asyncio.shield(work)
+        except asyncio.CancelledError:
+            cancelled.set()
+            await asyncio.wait([work])
+            if not work.cancelled():
+                work.exception()  # retrieved: the cancellation is what matters
+            raise
+
+    def _verify(self, allow_dirty: bool, checkout: bool, timeout: float, cancelled: threading.Event) -> None:
+        """`verify`, until ``cancelled`` is set."""
+        deadline = time.monotonic() + timeout
+
+        def check() -> None:
+            """Raises when it is cancelled or out of time."""
+            if cancelled.is_set():
+                raise InterruptedError(f"Verifying {self.host} was cancelled")
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"{self.host} was not ready within {timeout:g} seconds")
+
+        self._checkout = None
         info = self.info(refresh=True)
         if info.clabe_version != __version__:
             logger.warning(
@@ -294,22 +343,60 @@ class RemoteRepository:
                 info.clabe_version,
                 __version__,
             )
-        problems: list[str] = []
         if self._path is not None and self._remote_path(self._path) != self._remote_path(info.working_dir):
-            problems.append(f"the worker's repository is {info.working_dir}, not {self._path}")
+            raise RepositoryMismatchError(
+                f"Remote repository on {self.host} does not match: "
+                f"the worker's repository is {info.working_dir}, not {self._path}"
+            )
+        here = GitRepository(self.local_path).get_metadata()
+        if checkout and self._path is None:
+            self._checkout = self._check_out(here.commit_sha, check)
+        problems = self._differences(here, allow_dirty, check)
         if problems:
             raise RepositoryMismatchError(f"Remote repository on {self.host} does not match: " + "; ".join(problems))
+        logger.info("%s on %s matches the local repository (%s)", self.path, self.host, here.commit_sha)
 
+    def _check_out(self, commit: str, check: Callable[[], None]) -> Checkout | None:
+        """A checkout of ``commit`` on the remote machine; ``None`` when its daemon cannot make one (an older one)."""
+        self.lease()
+        try:
+            job = self.client.submit_checkout(commit)
+        except WorkerError as exc:
+            if exc.status != 404:
+                raise
+            logger.warning("The daemon on %s cannot check out other commits: update it", self.host)
+            return None
+        try:
+            result = self._executor().wait(job.job_id, f"commit {commit[:7]}", check=check)
+        except CommandError as exc:
+            reason = (exc.stderr or "").strip().splitlines()
+            raise RepositoryMismatchError(
+                f"{self.host} cannot run commit {commit[:7]}: {reason[-1] if reason else exc}"
+            ) from exc
+        found = Checkout.model_validate_json((result.stdout or "").strip().splitlines()[-1])
+        if not found.prod:
+            logger.warning("%s is on another commit: using %s there for this run", self.host, found.path)
+        return found
+
+    def _differences(self, here: GitRepositoryMetadata, allow_dirty: bool, check: Callable[[], None]) -> list[str]:
+        """How the checkout commands run in differs from the local repository."""
         result = self._executor().run(
             Command(
-                cmd=[info.python_executable, "-m", "clabe.cli", "repository-state", "."], output_parser=identity_parser
-            )
+                cmd=[self.info().python_executable, "-m", "clabe.cli", "repository-state", "."],
+                output_parser=identity_parser,
+            ),
+            check=check,
         )
         remote_state = GitRepositoryMetadata.model_validate_json(result.stdout or "")
-        record_worker(self.client, lambda record: setattr(record, "repository_state", remote_state))
-        remote = _flatten_commits(remote_state)
-        local = _flatten_commits(GitRepository(self.local_path).get_metadata())
+        path = self.path
 
+        def note(record) -> None:
+            """The checkout used, in the run's record of the machine (``run.json``)."""
+            record.repository_state, record.working_dir = remote_state, path
+
+        record_worker(self.client, note)
+        remote, local = _flatten_commits(remote_state), _flatten_commits(here)
+        problems: list[str] = []
         if _normalize_url(remote["."].url) != _normalize_url(local["."].url):
             problems.append(f"remote URL {remote['.'].url} != local {local['.'].url}")
         for key in sorted(local.keys() | remote.keys()):
@@ -320,9 +407,7 @@ class RemoteRepository:
                 problems.append(f"{key}: commit {remote[key].commit_sha} != local {local[key].commit_sha}")
             if remote[key].is_dirty and not allow_dirty:
                 problems.append(f"{key}: has uncommitted changes")
-        if problems:
-            raise RepositoryMismatchError(f"Remote repository on {self.host} does not match: " + "; ".join(problems))
-        logger.info("Remote repository on %s matches the local one (%s)", self.host, local["."].commit_sha)
+        return problems
 
     def _remote_path(self, path: os.PathLike | str) -> PurePath:
         """``path`` as the remote machine spells paths (Windows or POSIX, as its worker reports)."""
@@ -443,7 +528,10 @@ class RemoteRepository:
         """Returns an executor that runs commands in the remote repository, mapping local repository paths to it."""
         self.lease()
         return RemoteExecutor(
-            self.client, cwd=self.path, path_mapping={str(Path(self.local_path).resolve()): self.path}
+            self.client,
+            cwd=self.path,
+            path_mapping={str(Path(self.local_path).resolve()): self.path},
+            python_executable=self.info().python_executable,
         )
 
     def run(self, command: Command[Any]) -> CommandResult:

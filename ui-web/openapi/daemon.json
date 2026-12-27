@@ -189,6 +189,46 @@
         "title": "AttachBody",
         "type": "object"
       },
+      "CheckoutRequest": {
+        "description": "A commit a run needs a checkout of on the worker.",
+        "properties": {
+          "commit": {
+            "description": "The full commit",
+            "pattern": "^[0-9a-f]{40}$",
+            "title": "Commit",
+            "type": "string"
+          },
+          "repository": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The repository; defaults to the first configured one",
+            "title": "Repository"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The run it is for",
+            "title": "Run Id"
+          }
+        },
+        "required": [
+          "commit"
+        ],
+        "title": "CheckoutRequest",
+        "type": "object"
+      },
       "ExperimentInfo": {
         "description": "A workflow offered by an experiment file, as listed by `list_experiments`.",
         "properties": {
@@ -2162,6 +2202,66 @@
           }
         },
         "summary": "Task"
+      }
+    },
+    "/api/worker/checkouts": {
+      "post": {
+        "description": "Starts a job that makes a commit ready to run commands in: the repository when it is on it, else a version.\nThe job prints a ``Checkout``.",
+        "operationId": "checkout_api_worker_checkouts_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Clabe-Lease",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Clabe-Lease"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckoutRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Checkout",
+        "tags": [
+          "worker"
+        ]
       }
     },
     "/api/worker/files": {

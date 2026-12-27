@@ -196,14 +196,14 @@ class TestRemote:
         monkeypatch.setattr(RemoteRepository, "from_computer_name", classmethod(connect))
         monkeypatch.setattr(utils, "is_this_computer", lambda name: False)
         step = steps.remote(lambda rig: rig.name, allow_dirty=True, repository="Aind.Experiment.VrForaging")
-        other = step(rig=_Rig(name="rig-b", data_directory=Path(".")))
+        other = asyncio.run(step(rig=_Rig(name="rig-b", data_directory=Path("."))))
         host, kwargs, mock = made[0]
         assert other is mock and host == "rig-b" and kwargs["repository"] == "Aind.Experiment.VrForaging"
         mock.ensure_running.assert_called_once_with()
-        mock.verify.assert_called_once_with(allow_dirty=True)
+        mock.verify_async.assert_awaited_once_with(allow_dirty=True, checkout=True, timeout=600.0)
 
         monkeypatch.setattr(utils, "is_this_computer", lambda name: True)
-        assert steps.remote(lambda rig: rig.name)(rig=_Rig(name="here", data_directory=Path("."))) is None
+        assert asyncio.run(steps.remote(lambda rig: rig.name)(rig=_Rig(name="here", data_directory=Path(".")))) is None
 
     def test_it_is_wired_by_the_function_s_parameters_and_checks_cleanly(self):
         wf = self._wf()

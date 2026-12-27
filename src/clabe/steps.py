@@ -255,13 +255,15 @@ def remote(
     name: str = "remote",
     title: str = "Other computer",
     allow_dirty: bool = False,
+    checkout: bool = True,
+    timeout: float = 600.0,
     repository: str | None = None,
     data_roots: Mapping[str, str] | None = None,
 ) -> Callable[..., Any]:
     """A step connecting to another rig PC through its daemon; returns its
     [`RemoteRepository`][clabe.remote.RemoteRepository], or ``None`` when the computer is this one.
 
-    It starts the other PC's daemon if it is down (`ensure_running`) and checks that its checkout matches this one
+    It starts the other PC's daemon if it is down (`ensure_running`) and makes it run this checkout's commit
     (`verify`). The step takes what ``computer_name`` takes, by name (as checks do):
 
     ```python
@@ -273,6 +275,8 @@ def remote(
         name: The step's name.
         title: The step's title.
         allow_dirty: Accept uncommitted changes in the other PC's checkout.
+        checkout: Use a checkout of this commit there when the other PC's repository is on another one; if False, fail.
+        timeout: Seconds that may take.
         repository: The daemon's name for the checkout (default: this repository's folder name).
         data_roots: Maps data folders there to the share that exposes them (see `RemoteRepository`).
     """
@@ -281,13 +285,14 @@ def remote(
 
     names = _checks.inputs(computer_name)
 
-    def remote(**outputs: Any) -> RemoteRepository | None:
-        host = computer_name(**outputs)
+    async def remote(**outputs: Any) -> RemoteRepository | None:
+        """Connects to the other computer and makes it run this commit; ``None`` when it is this one."""
+        host = await _call(computer_name, **outputs)
         if is_this_computer(host):
             return None
         other = RemoteRepository.from_computer_name(host, repository=repository, data_roots=data_roots)
-        other.ensure_running()
-        other.verify(allow_dirty=allow_dirty)
+        await asyncio.to_thread(other.ensure_running)
+        await other.verify_async(allow_dirty=allow_dirty, checkout=checkout, timeout=timeout)
         return other
 
     hints = typing.get_type_hints(computer_name) if not _is_lambda(computer_name) else {}

@@ -30,6 +30,7 @@ from .. import __version__
 from .._process import NO_WINDOW
 from ..remote._models import (
     LEASE_HEADER,
+    CheckoutRequest,
     FileInfo,
     JobList,
     JobOutput,
@@ -48,6 +49,8 @@ logger = logging.getLogger(__name__)
 
 #: Output lines kept per job, for following it while it runs.
 OUTPUT_LINES = 500
+#: Makes a checkout of a commit; takes the repository and the commit.
+CHECKOUT_COMMAND = (sys.executable, "-m", "clabe.versions._checkout")
 _tracer = trace.get_tracer("clabe.worker")
 
 
@@ -200,6 +203,16 @@ class Worker:
         self._jobs[job.job_id] = job
         logger.info("Job %s: %s (in %s)", job.job_id, job.cmd, cwd)
         return JobResult(job_id=job.job_id, status=JobStatus.RUNNING)
+
+    def checkout(self, request: CheckoutRequest) -> JobResult:
+        """Starts a job that makes a checkout of a commit, with this daemon's clabe."""
+        config = self.repository(request.repository)
+        if config is None:
+            raise HTTPException(status_code=422, detail="This machine offers no repository.")
+        root = str(config.path.resolve())
+        return self.submit(
+            JobSubmission(cmd=[*CHECKOUT_COMMAND, root, request.commit], cwd=root, run_id=request.run_id)
+        )
 
     def _run(self, job: _Job, span: trace.Span) -> JobResult:
         """Runs a job to its end, inside its span."""
@@ -437,6 +450,12 @@ def _add_job_routes(router: APIRouter, worker: Worker) -> None:
     def submit(body: JobSubmission) -> JobResult:
         """Starts a command in the background."""
         return worker.submit(body)
+
+    @router.post("/checkouts", response_model=JobResult)
+    def checkout(body: CheckoutRequest) -> JobResult:
+        """Starts a job that makes a commit ready to run commands in: the repository when it is on it, else a version.
+        The job prints a ``Checkout``."""
+        return worker.checkout(body)
 
     @router.get("/jobs", response_model=JobList)
     def jobs() -> JobList:
