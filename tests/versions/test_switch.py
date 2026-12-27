@@ -107,7 +107,7 @@ class TestRef:
     def test_prod_s_own_commit_runs_prod(self, here, monkeypatch):
         ran = []
         monkeypatch.setattr("clabe.cli.Launcher", lambda settings: type("L", (), {"run_experiment": ran.append})())
-        monkeypatch.setattr("clabe.cli.select_workflow", lambda path, name: "prod's")
+        monkeypatch.setattr("clabe.cli.select", lambda launcher, path, name: "prod's")
         assert _clabe(monkeypatch, "run", "--ref", here.store().head()) is None
         assert ran == ["prod's"]
 
@@ -283,12 +283,18 @@ def window(rig, monkeypatch):
 
 
 @pytest.mark.skipif(not _terminal.available(), reason="needs Windows and pywinpty")
-def test_a_version_takes_over_the_window_of_a_run_the_daemon_hosts(rig, window):
+@pytest.mark.parametrize("chosen", ["--ref=v1", "on the screen"])
+def test_a_version_takes_over_the_window_of_a_run_the_daemon_hosts(rig, window, chosen):
     commit(rig.repository, {"main.py": _MAIN.format(name="prod")})
     sha = rig.release("v1", main__py=_MAIN.format(name="old"))
-    host, connection, screen = window("--ref=v1")
+    host, connection, screen = window(*[chosen] if chosen.startswith("--") else [])
+    if not chosen.startswith("--"):
+        assert screen.shows("prod-beta") and screen.shows("Repair prod")
+        connection.write("v")
+        assert screen.shows("Type a tag or commit")
+        connection.write("2")
     assert screen.shows("old-beta"), screen.text[-2000:] + "\n".join(host.current().info().log_tail)
-    assert "prod-alpha" not in screen.text and not screen.closed.is_set()
+    assert screen.shows("not prod") and not screen.closed.is_set()
     connection.write("1")
     assert screen.shows("Ready in old?")
     run = host.current()

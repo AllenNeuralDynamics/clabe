@@ -79,6 +79,22 @@ def collect_workflows(module: ModuleType) -> list[Workflow]:
     return sorted(found, key=lambda workflow: workflow.order)
 
 
+def workflows_by_name(path: Path) -> dict[str, Workflow]:
+    """Loads ``path`` and returns its workflows, sorted by ``order``.
+
+    Raises:
+        ValueError: If workflow names are not unique within the file.
+        SystemExit: If none is found.
+    """
+    workflows = collect_workflows(load_module(path))
+    by_name = {workflow.name: workflow for workflow in workflows}
+    if len(by_name) != len(workflows):
+        raise ValueError(f"Workflow names must be unique within {path}.")
+    if not workflows:
+        raise SystemExit(f"No workflows found in {path}")
+    return by_name
+
+
 def select_workflow(path: Path, *, name: str | None = None) -> Workflow:
     """Loads ``path`` and returns one of its workflows.
 
@@ -89,18 +105,13 @@ def select_workflow(path: Path, *, name: str | None = None) -> Workflow:
         ValueError: If workflow names are not unique within the file.
         SystemExit: If none is found, ``name`` matches nothing, or the user cancels.
     """
-    workflows = collect_workflows(load_module(path))
-    by_name = {workflow.name: workflow for workflow in workflows}
-    if len(by_name) != len(workflows):
-        raise ValueError(f"Workflow names must be unique within {path}.")
-    if not workflows:
-        raise SystemExit(f"No workflows found in {path}")
+    by_name = workflows_by_name(path)
     if name is not None:
         if name not in by_name:
             raise SystemExit(f"No experiment named '{name}' in {path}. Available: {', '.join(by_name)}")
         selected = by_name[name]
-    elif len(workflows) == 1:
-        selected = workflows[0]
+    elif len(by_name) == 1:
+        (selected,) = by_name.values()
     else:
         choice = ui.pick("Select experiment to run", list(by_name), allow_none=False, field="experiment")
         if choice is None:

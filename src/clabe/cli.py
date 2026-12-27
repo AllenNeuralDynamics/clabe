@@ -14,6 +14,7 @@ from .launcher import Launcher, LauncherCliArgs
 from .repository import GitRepository
 from .versions import VersionError
 from .versions._cli import VersionsCli
+from .versions._picker import select
 from .versions._switch import SwitchTo, start_version, switch_to, version_arguments
 from .workflow import select_workflow
 
@@ -57,8 +58,15 @@ class _RunCli(LauncherCliArgs):
             if (switch := switch_to(self.ref)) is not None:
                 return switch
         launcher = Launcher(settings=self)
-        workflow = select_workflow(self.experiment_path, name=self.experiment_name)
-        launcher.run_experiment(workflow)
+        try:
+            chosen = select(launcher, self.experiment_path, self.experiment_name)
+        except (SystemExit, KeyboardInterrupt):
+            launcher.client.close()
+            raise
+        if isinstance(chosen, SwitchTo):
+            launcher.client.close()  # the version shows its own
+            return chosen
+        launcher.run_experiment(chosen)
         return None
 
     def _locked(self) -> SwitchTo | None:

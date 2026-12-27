@@ -3,9 +3,18 @@
 import queue
 
 import pytest
-from textual.widgets import OptionList
+from textual.widgets import Label, OptionList
 
-from clabe.ui import AutoCompleteRequest, Choice, ConfirmRequest, NavigationRequested, PickRequest
+from clabe.ui import (
+    Action,
+    AnswerRejected,
+    AutoCompleteRequest,
+    Choice,
+    ConfirmRequest,
+    MessageLevel,
+    NavigationRequested,
+    PickRequest,
+)
 from clabe.ui._textual import _LauncherApp, _unwrap
 
 
@@ -113,3 +122,38 @@ async def test_options_come_from_a_function_as_the_user_types():
         await pilot.pause(0.5)
         assert calls[-1] == "ra"
         assert [str(option.prompt) for option in options.options] == ["rat-1"]
+
+
+_VERSIONS = PickRequest(
+    label="Version",
+    options=["[a]", "b"],
+    allow_none=False,
+    default="b",
+    actions=[Action("r", "Reset"), Action("escape", "Back")],
+    note=("Version [a]  prod", MessageLevel.INFO),
+)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("key", ["r", "escape"])
+async def test_an_action_answers_with_the_highlighted_option(key):
+    app = _LauncherApp(show_logs=False)
+    async with app.run_test() as pilot:
+        reply: queue.Queue = queue.Queue()
+        await app.ask_pick(_VERSIONS, reply)
+        await pilot.pause()
+        shown = {binding.key: binding.description for _, binding, *_ in app.screen.active_bindings.values()}
+        assert shown["r"] == "Reset" and shown["escape"] == "Back"
+        assert [str(o.prompt) for o in app.query_one("#clabe-options", OptionList).options] == ["1. [a]", "2. b"]
+        assert str(app.query(".clabe-note").first(Label).render()) == "Version [a]  prod"
+        await pilot.press(key)
+        await pilot.pause()
+        answer = reply.get_nowait()
+        assert (answer.key, answer.option) == (key, "b") and _VERSIONS.validate_answer(answer) == answer
+
+
+def test_actions_are_not_in_the_api():
+    assert not {"actions", "note"} & _VERSIONS.spec().keys()
+    assert _VERSIONS.answer_schema() == {"enum": ["[a]", "b"]}
+    with pytest.raises(AnswerRejected):
+        _VERSIONS.validate_answer(Action("x", "Other"))

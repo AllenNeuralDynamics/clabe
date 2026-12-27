@@ -8,6 +8,7 @@ from ._console import ConsoleClient
 from ._messages import MessageLevel
 from ._requests import (
     AcknowledgeRequest,
+    Action,
     AnswerRejected,
     AutoCompleteRequest,
     Choice,
@@ -73,6 +74,7 @@ def __getattr__(name: str):
 
 __all__ = [
     "AcknowledgeRequest",
+    "Action",
     "AnswerRejected",
     "AutoCompleteRequest",
     "Choice",

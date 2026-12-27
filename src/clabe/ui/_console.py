@@ -1,5 +1,6 @@
 """Console client: rich-styled, line-based prompts that work on a terminal and degrade gracefully when piped."""
 
+import dataclasses
 import functools
 import logging
 import os
@@ -20,6 +21,7 @@ from . import _keys
 from ._messages import MessageLevel
 from ._requests import (
     AcknowledgeRequest,
+    Action,
     AnswerRejected,
     AutoCompleteRequest,
     ConfirmRequest,
@@ -275,7 +277,7 @@ class ConsoleClient:
         return self._ask_confirm(ConfirmRequest(label=label, default=True))
 
     @_new_prompt
-    def _ask_pick(self, request: PickRequest) -> str | None:
+    def _ask_pick(self, request: PickRequest) -> str | Action | None:
         """Collects a single choice, using an arrow-key picker on a terminal."""
         if self._console.is_terminal:
             return self._pick_interactive(request)
@@ -296,8 +298,8 @@ class ConsoleClient:
         return self._path_typed(request)
 
     # --- interactive (terminal) variants ---------------------------------
-    def _pick_interactive(self, request: PickRequest) -> str | None:
-        """Renders an arrow-key navigable list and returns the chosen value."""
+    def _pick_interactive(self, request: PickRequest) -> str | Action | None:
+        """Renders an arrow-key navigable list and returns the chosen value, or the action of the key pressed."""
         rows: list[tuple[str | None, str]] = []
         if request.allow_none:
             rows.append((None, request.none_label))
@@ -307,16 +309,19 @@ class ConsoleClient:
         if request.default is not None:
             index = next((i for i, (value, _) in enumerate(rows) if value == request.default), 0)
 
-        with Live(self._render_menu(request.label, rows, index), console=self._console, transient=True) as live:
+        actions = {action.key: action for action in request.actions}
+        with Live(self._render_menu(request, rows, index), console=self._console, transient=True) as live:
             while True:
                 key = self._read_key()
                 if key == _keys.ENTER:
                     break
+                if action := actions.get(key.lower()):
+                    return dataclasses.replace(action, option=rows[index][0] if rows else None)
                 if key == _keys.UP:
                     index = (index - 1) % len(rows)
                 elif key == _keys.DOWN:
                     index = (index + 1) % len(rows)
-                live.update(self._render_menu(request.label, rows, index))
+                live.update(self._render_menu(request, rows, index))
 
         value, display = rows[index]
         self._console.print(Text(f"{request.label} ", style="bold").append(display, style="cyan"))
@@ -491,15 +496,25 @@ class ConsoleClient:
         lowered = query.lower()
         return [suggestion for suggestion in suggestions if lowered in suggestion.lower()]
 
-    def _render_menu(self, label: str, rows: list[tuple[str | None, str]], index: int) -> Group:
+    def _render_menu(self, request: PickRequest, rows: list[tuple[str | None, str]], index: int) -> Group:
         """Builds the renderable for the interactive picker at the given cursor."""
-        lines: list[Text] = [Text(label, style="bold")]
+        lines: list[Text] = [*self._note(request), Text(request.label, style="bold")]
         for position, (_, display) in enumerate(rows):
             if position == index:
                 lines.append(Text(f"❯ {display}", style="bold cyan"))
             else:
                 lines.append(Text(f"  {display}", style="none"))
-        return Group(*lines)
+        return Group(*lines, *self._hint(request))
+
+    @staticmethod
+    def _note(request: PickRequest) -> list[Text]:
+        """The line above a pick, if any."""
+        return [Text(request.note[0], style=_LEVEL_STYLES[request.note[1]])] if request.note else []
+
+    @staticmethod
+    def _hint(request: PickRequest) -> list[Text]:
+        """The keys of a pick's actions, if any."""
+        return [Text("   ".join(f"{a.key} {a.label}" for a in request.actions), style="dim")] if request.actions else []
 
     def _render_autocomplete(self, label: str, query: str, filtered: list[str], index: int) -> Group:
         """Builds the renderable for the autocomplete prompt and its matches."""
@@ -512,13 +527,14 @@ class ConsoleClient:
         return Group(*lines)
 
     # --- non-interactive (piped/CI) fallbacks ----------------------------
-    def _pick_numbered(self, request: PickRequest) -> str | None:
+    def _pick_numbered(self, request: PickRequest) -> str | Action | None:
         """Displays a styled numbered list and collects a selection."""
         choices = request.choices()
-        self._console.print(Text(request.label, style="bold"))
+        for line in (*self._note(request), Text(request.label, style="bold")):
+            self._console.print(line)
 
         indices: list[str] = []
-        values: dict[str, str | None] = {}
+        values: dict[str, str | Action | None] = {}
         if request.allow_none:
             self._console.print(Text("  0", style="bold cyan").append(f"  {request.none_label}", style="dim"))
             indices.append("0")
@@ -527,6 +543,11 @@ class ConsoleClient:
             self._console.print(Text(f"  {index}", style="bold cyan").append(f"  {choice.display}", style="none"))
             indices.append(str(index))
             values[str(index)] = choice.value
+        for line in self._hint(request):
+            self._console.print(line)
+        for action in request.actions:
+            indices.append(action.key)
+            values[action.key] = action
 
         selection = Prompt.ask(
             Text("Choice", style="bold"),

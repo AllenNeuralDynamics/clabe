@@ -60,19 +60,18 @@ def follow(work: Callable[[Report, threading.Event], _T], show: Report) -> _T:
         finally:
             steps.put(None)
 
-    thread = threading.Thread(target=target, name="clabe-version")
-    thread.start()
-    while True:
-        try:
-            step = steps.get(timeout=0.1)  # a wait without an end cannot be interrupted on Windows
+    with _on_interrupt(cancelled.set):
+        thread = threading.Thread(target=target, name="clabe-version")
+        thread.start()
+        while True:
+            try:
+                step = steps.get(timeout=0.1)  # a wait without an end cannot be interrupted on Windows
+            except queue.Empty:
+                continue
             if step is None:
                 break
             show(step)
-        except queue.Empty:
-            continue
-        except KeyboardInterrupt:
-            cancelled.set()
-    thread.join()
+        thread.join()
     if errors:
         raise errors[0]
     return results[0]
@@ -128,7 +127,7 @@ def start_version(store: VersionStore, commit: str, argv: Sequence[str]) -> int:
     with contextlib.nullcontext() if prod else store.using(commit):
         checkout = store.ready_to_start(commit)
         print(f"Starting {store.info(commit).label}...", flush=True)
-        with _interrupts_ignored():
+        with _on_interrupt(lambda: None):  # the console sends it to the version too
             try:
                 return subprocess.call([*store.command(checkout), *argv], cwd=checkout, env=environment())
             except OSError as exc:
@@ -136,12 +135,12 @@ def start_version(store: VersionStore, commit: str, argv: Sequence[str]) -> int:
 
 
 @contextlib.contextmanager
-def _interrupts_ignored() -> Generator[None, None, None]:
-    """Leaves Ctrl+C to the version: the console sends it to both."""
+def _on_interrupt(act: Callable[[], None]) -> Generator[None, None, None]:
+    """Has Ctrl+C call ``act`` during the block, instead of raising (on the main thread, the one it is raised in)."""
     if threading.current_thread() is not threading.main_thread():
         yield
         return
-    before = signal.signal(signal.SIGINT, lambda *_: None)
+    before = signal.signal(signal.SIGINT, lambda *_: act())
     try:
         yield
     finally:
