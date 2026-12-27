@@ -14,7 +14,7 @@ from clabe.versions._switch import SwitchTo
 from clabe.workflow import Workflow
 
 from ..conftest import MockClient
-from .conftest import commit
+from .conftest import git
 
 _TWO = "from clabe.workflow import Workflow\na = Workflow('alpha')\nb = Workflow('beta')\n"
 V, BACK = Action("v", "Version"), Action("escape", "Back")
@@ -54,20 +54,30 @@ class _Screen:
 
 @pytest.fixture
 def screen(rig, monkeypatch) -> _Screen:
+    git(rig.repository, "tag", "prod")
     monkeypatch.chdir(rig.repository)
     return _Screen(rig, monkeypatch)
 
 
-def test_nothing_changes_without_versions(screen):
-    commit(screen.rig.repository, {"pyproject.toml": "[tool.clabe]\n"})
+@pytest.fixture
+def untagged(rig, monkeypatch) -> _Screen:
+    monkeypatch.chdir(rig.repository)
+    return _Screen(rig, monkeypatch)
+
+
+def test_nothing_changes_without_tags(untagged):
+    screen = untagged
     assert screen.choose("beta").name == "beta"
     assert not screen.picks()[0].actions and screen.picks()[0].note is None
     screen.main.write_text("from clabe.workflow import Workflow\na = Workflow('alpha')\n")
     assert screen.choose().name == "alpha"
 
 
-@pytest.mark.parametrize("why", ["name", "repository", "nobody"])
-def test_nobody_is_asked_for_a_version(screen, why):
+@pytest.mark.parametrize("why", ["name", "repository", "nobody", "subfolder"])
+def test_nobody_is_asked_for_a_version(screen, why, monkeypatch):
+    if why == "subfolder":
+        (screen.rig.repository / "examples").mkdir()
+        monkeypatch.chdir("examples")
     screen.client.interactive = why != "nobody"
     extra = {"name": {"name": "beta"}, "repository": {"repository_directory": screen.rig.repository}}.get(why, {})
     assert screen.choose("beta", **extra).name == "beta"

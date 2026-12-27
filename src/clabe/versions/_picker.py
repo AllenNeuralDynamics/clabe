@@ -1,4 +1,4 @@
-"""The selection screen of ``clabe run`` in a repository that offers versions: which experiment, of which version."""
+"""The selection screen of ``clabe run`` in a repository with tags: which experiment, of which version."""
 
 import contextlib
 import logging
@@ -15,6 +15,7 @@ from .. import ui
 from ..ui import Action, Choice, ConsoleClient, MessageLevel, PickRequest, PromptCancelledError
 from ..workflow import Workflow, select_workflow
 from ..workflow._discovery import workflows_by_name
+from ._git import toplevel
 from ._hooks import VersionCancelled, VersionError
 from ._store import Report, VersionInfo, VersionState, VersionStore, open_store
 from ._switch import SwitchTo, follow
@@ -35,8 +36,8 @@ _Work = Callable[[str, Report, threading.Event], VersionInfo]
 def select(launcher: "Launcher", path: Path, name: str | None = None) -> Workflow | SwitchTo:
     """The experiment of ``path`` to run, or the version to run instead.
 
-    Asks as `select_workflow` does, unless the repository offers versions and somebody at a terminal is to choose: they
-    can then choose the version too.
+    Asks as `select_workflow` does, unless the working directory is the root of a repository with tags and somebody at a
+    terminal is to choose: they can then choose the version too.
     """
     picker = None if name is not None else _open(launcher)
     return picker.select(path) if picker else select_workflow(path, name=name)
@@ -48,7 +49,8 @@ def _open(launcher: "Launcher") -> "_Picker | None":
         return None
     try:
         store, here = open_store(Path.cwd())
-        return _Picker(store, here) if store.project().versions is not None else None
+        at_root = toplevel(Path.cwd()).resolve() == Path.cwd().resolve()
+        return _Picker(store, here) if at_root and store.tagged() else None
     except VersionError as exc:
         logger.warning("Other versions are not offered: %s", exc)
         return None

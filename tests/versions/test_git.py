@@ -67,18 +67,18 @@ class TestResolve:
 
 
 class TestTags:
-    def test_the_matching_ones_newest_first(self, repository, monkeypatch):
+    def test_the_newest_first(self, repository, monkeypatch):
         shas = []
         for n, name in enumerate(["20261201.1", "20261203.1", "20261202.1", "other"]):
             monkeypatch.setenv("GIT_COMMITTER_DATE", f"2026-12-0{n + 1}T00:00:00Z")
             shas.append(commit(repository, {"a.txt": name}))
             git(repository, "tag", *(["-a", "-m", "x"] if n % 2 else []), name)
-        assert tags(repository, ["2026*"]) == [
+        assert tags(repository) == [
+            ("other", shas[3]),
             ("20261202.1", shas[2]),
             ("20261203.1", shas[1]),
             ("20261201.1", shas[0]),
         ]
-        assert tags(repository, []) == []
 
     def test_fetch_brings_new_and_moved_tags_and_every_branch(self, repository, tmp_path):
         git(repository, "tag", "moving")
@@ -90,7 +90,7 @@ class TestTags:
         git(other, "tag", "fresh")
         git(other, "push", "-q", "-f", "origin", "moving", "fresh", "HEAD:refs/heads/side")
         assert fetch(repository)
-        assert dict(tags(repository, ["*"])) == {"moving": moved, "fresh": moved}
+        assert dict(tags(repository)) == {"moving": moved, "fresh": moved}
         assert resolve(repository, "moving") == moved == git(repository, "rev-parse", "origin/side")
 
     def test_fetch_says_when_it_cannot(self, repository):

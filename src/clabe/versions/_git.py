@@ -1,6 +1,5 @@
 """The git calls behind versions. Nothing here changes the checkout of the repository itself."""
 
-import fnmatch
 import os
 import re
 import threading
@@ -42,8 +41,8 @@ def head(repository: Path) -> str:
     return commit.strip()
 
 
-def tags(repository: Path, patterns: list[str]) -> list[tuple[str, str]]:
-    """The tags matching one of ``patterns`` and their commits, newest first."""
+def tags(repository: Path) -> list[tuple[str, str]]:
+    """The tags and their commits, newest first."""
     listing = _git(
         repository,
         "for-each-ref",
@@ -53,11 +52,7 @@ def tags(repository: Path, patterns: list[str]) -> list[tuple[str, str]]:
         "refs/tags",
     )
     found = (line.split(" ", 2) for line in (listing or "").splitlines())
-    return [
-        (name, commit)
-        for kind, commit, name in found
-        if kind == "commit" and any(fnmatch.fnmatchcase(name, pattern) for pattern in patterns)
-    ]
+    return [(name, commit) for kind, commit, name in found if kind == "commit"]
 
 
 def resolve(repository: Path, ref: str) -> str:

@@ -28,7 +28,7 @@ class UnknownVersion(VersionError):
 class VersionListing(BaseModel):
     """The versions of a repository."""
 
-    enabled: bool = Field(description="The repository offers versions (`[tool.clabe] versions`)")
+    enabled: bool = Field(description="The repository is the root of a git repository")
     versions: list[VersionInfo] = Field(default=[], description="Prod first, then the others, the newest tag first")
 
 
@@ -129,8 +129,6 @@ class Versions:
         """The versions of the repository called ``name``."""
         try:
             store = self.store(name)
-            if store.project().versions is None:
-                return VersionListing(enabled=False)
         except VersionError as exc:
             logger.debug("No versions of %s: %s", name, exc)
             return VersionListing(enabled=False)
@@ -264,7 +262,7 @@ def version_routes(api: APIRouter, versions: Versions, guarded: Callable) -> Non
 
     @api.get("/repositories/{name}/versions", response_model=VersionListing)
     def listing(name: str, refresh: bool = False) -> VersionListing:
-        """The versions of a repository on this machine and those it offers; ``refresh`` asks its origin first."""
+        """The tags of a repository and the other versions on this machine; ``refresh`` asks its origin first."""
         return guarded(lambda: versions.list(name, refresh=refresh))
 
     @api.post(

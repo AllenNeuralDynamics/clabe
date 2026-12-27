@@ -66,8 +66,8 @@ def _pick(page, name: str) -> None:  # noqa: F811
     page.get_by_role("group", name="Versions").get_by_role("button", name=name).click()
 
 
-def test_nothing_is_shown_without_versions(page, rig, url):  # noqa: F811
-    commit(rig.repository, {"pyproject.toml": "[tool.clabe]\n"})
+def test_nothing_is_shown_outside_git(page, rig, url):  # noqa: F811
+    (rig.repository / ".git").rename(rig.tmp / "git")
     page.goto(url)
     page.get_by_role("button", name="Start alpha").wait_for()
     assert not page.get_by_role("button", name=VERSION).count()

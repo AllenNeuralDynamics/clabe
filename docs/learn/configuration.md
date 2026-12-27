@@ -44,25 +44,21 @@ What is the same on every rig goes in the experiment repository's `pyproject.tom
 ```toml
 [tool.clabe]
 config = "settings/rig.yml"
-versions = ["v*", "2026*"]
 prepare = "scripts/deploy.ps1"
-verify = "scripts/verify.py"
 ```
 
 | Key | Default | Meaning |
 |---|---|---|
 | `config` | `local/clabe.yml` | This checkout's `clabe.yml` |
-| `versions` | none | Patterns of the tags offered as [versions](../rigs/versions.md); without it, none is offered (`--ref` works) |
-| `prepare` | `uv sync` | The script that makes a fresh checkout runnable (`.ps1`, `.py`, `.cmd`, `.bat`) |
-| `verify` | none | A script run after `prepare`: it fails when the checkout does not work |
+| `prepare` | `uv sync` | The script that makes a fresh checkout, such as a [version](../rigs/versions.md), runnable (`.ps1`, `.py`, `.cmd`, `.bat`) |
 
 - Paths are relative to the repository's root and stay inside it.
 - The root is the nearest folder, from the working directory upwards, whose `pyproject.toml` has a `[tool.clabe]` table;
   without one, the working directory.
 - A declared `config` that does not exist is skipped with a warning; the default is optional.
-- Scripts run in the checkout's root, without anyone to answer them: a non-zero exit code is a failure, and the end of
-  their output is shown.
-- A version that does not declare a script uses the path prod declares.
+- `prepare` runs in the checkout's root, without anyone to answer it: a non-zero exit code is a failure, and the end of
+  its output is shown. It can end with checks of its own.
+- A version that does not declare `prepare` uses the path prod declares.
 
 ## Stores
 

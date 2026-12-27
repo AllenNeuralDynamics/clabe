@@ -13,7 +13,6 @@ The layout, in the versions directory::
 
 import contextlib
 import datetime
-import fnmatch
 import hashlib
 import logging
 import os
@@ -204,25 +203,17 @@ class VersionStore:
 
     def _is_tag(self, ref: str) -> bool:
         """Whether ``ref`` is the name of a tag."""
-        return any(tag == ref.strip() for tag, _ in _git.tags(self.repository, ["*"]))
+        return any(tag == ref.strip() for tag, _ in _git.tags(self.repository))
 
     def _labels(self) -> dict[str, tuple[str, str | None]]:
-        """The tag and release name of each tagged commit: an offered tag first, then one with a release."""
-        return self._best(self._tags())
+        """The tag and release name of each tagged commit: a tag with a release first."""
+        return self._best(_git.tags(self.repository))
 
-    def _tags(self) -> list[tuple[str, str, bool]]:
-        """Every tag, its commit and whether it is offered, newest first."""
-        patterns = self.project().versions or []
-        return [
-            (tag, commit, any(fnmatch.fnmatchcase(tag, pattern) for pattern in patterns))
-            for tag, commit in _git.tags(self.repository, ["*"])
-        ]
-
-    def _best(self, tags: list[tuple[str, str, bool]]) -> dict[str, tuple[str, str | None]]:
+    def _best(self, tags: list[tuple[str, str]]) -> dict[str, tuple[str, str | None]]:
         """`_labels`, from ``tags``."""
         names = cached_names(self._names)
         best: dict[str, tuple[str, str | None]] = {}
-        for tag, commit, _ in sorted(tags, key=lambda item: (not item[2], item[0] not in names)):
+        for tag, commit in sorted(tags, key=lambda item: item[0] not in names):
             best.setdefault(commit, (tag, names.get(tag)))
         return best
 
@@ -288,7 +279,7 @@ class VersionStore:
         return self.info(commit)
 
     def repair(self, report: Report, cancelled: threading.Event) -> None:
-        """Runs ``prepare`` and ``verify`` again in prod, at the commit it is on.
+        """Runs ``prepare`` again in prod, at the commit it is on.
 
         Raises:
             VersionCancelled: ``cancelled`` was set.
@@ -462,36 +453,30 @@ class VersionStore:
 
     def _setup(self, checkout: Path, project: ProjectConfig, log: Path, cancelled: threading.Event) -> list[_Step]:
         """The steps that make ``checkout`` runnable, and check that it is."""
+        script = project.prepare
 
-        def script(name: str, path: Path) -> _Step:
-            def work() -> None:
-                if not (checkout / path).is_file():
-                    raise VersionError(f"{path.as_posix()} is not in this version.")
-                check(path.as_posix(), script_command(checkout / path), cwd=checkout, log=log, cancelled=cancelled)
+        def prepare() -> None:
+            if script is None:
+                check("uv sync", ["uv", "sync"], cwd=checkout, log=log, cancelled=cancelled)
+                return
+            name, path = script.as_posix(), checkout / script
+            if not path.is_file():
+                raise VersionError(f"{name} is not in this version.")
+            check(name, script_command(path), cwd=checkout, log=log, cancelled=cancelled)
 
-            return _Step(f"{name} ({path.as_posix()})", work)
-
-        def sync() -> None:
-            check("uv sync", ["uv", "sync"], cwd=checkout, log=log, cancelled=cancelled)
-
-        steps = [script("Prepare", project.prepare) if project.prepare else _Step("Prepare (uv sync)", sync)]
-        if project.verify:
-            steps.append(script("Verify", project.verify))
-        return [*steps, _Step("Check the experiments load", lambda: self._check_loads(checkout, log, cancelled))]
+        return [
+            _Step(f"Prepare ({script.as_posix() if script else 'uv sync'})", prepare),
+            _Step("Check the experiments load", lambda: self._check_loads(checkout, log, cancelled)),
+        ]
 
     def _declared(self, commit: str) -> ProjectConfig:
-        """A version's ``[tool.clabe]``, with prod's scripts for those it does not declare. Prod's ``verify`` is left out
-        of a version that does not have the script."""
+        """A version's ``[tool.clabe]``, with prod's ``prepare`` when it does not declare one."""
         try:
             text = _git.show(self.repository, commit, "pyproject.toml") or ""
             own = parse_project(text, f"pyproject.toml of {commit[:7]}")
         except ProjectError as exc:
             raise VersionError(str(exc)) from exc
-        prod = self.project()
-        verify = own.verify or prod.verify
-        if verify and not own.verify and _git.show(self.repository, commit, verify.as_posix()) is None:
-            verify = None
-        return own.model_copy(update={"prepare": own.prepare or prod.prepare, "verify": verify})
+        return own.model_copy(update={"prepare": own.prepare or self.project().prepare})
 
     def _check_clabe(self, commit: str) -> None:
         """Refuses a version whose ``uv.lock`` has a clabe that cannot be started by this one."""
@@ -577,16 +562,20 @@ class VersionStore:
             except VersionError as exc:
                 logger.info("Keeping an old version: %s", exc)
 
+    def tagged(self) -> bool:
+        """Whether the repository has tags."""
+        return bool(_git.tags(self.repository))
+
     def list(self, *, refresh: bool = False) -> list[VersionInfo]:
-        """Prod, the tags the repository offers (newest first), then the other versions on this machine."""
+        """Prod, the repository's tags (newest first), then the other versions on this machine."""
         if refresh:
             self.refresh()
-        tags, head = self._tags(), self.head()
+        tags, head = _git.tags(self.repository), self.head()
         names = self._best(tags)
-        offered = [commit for _, commit, is_offered in tags if is_offered]
         kept = [record.commit for folder in self._folders() if (record := read_record(folder)) is not None]
         return [
-            self._info(c, *names.get(c, (None, None)), prod=c == head) for c in dict.fromkeys([head, *offered, *kept])
+            self._info(c, *names.get(c, (None, None)), prod=c == head)
+            for c in dict.fromkeys([head, *(c for _, c in tags), *kept])
         ]
 
 

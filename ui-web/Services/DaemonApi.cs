@@ -42,7 +42,7 @@ public sealed class DaemonApi(HttpClient http, RunApi run)
     public async Task<RunInfo?> CurrentAsync() =>
         await http.GetFromJsonAsync<RunInfo?>("api/daemon/runs/current", Json.Options);
 
-    /// <summary>The versions of a repository; null when it offers none. <paramref name="refresh"/> asks its origin first.</summary>
+    /// <summary>The versions of a repository; null when it has none. <paramref name="refresh"/> asks its origin first.</summary>
     public async Task<List<VersionInfo>?> VersionsAsync(string repository, bool refresh = false)
     {
         try

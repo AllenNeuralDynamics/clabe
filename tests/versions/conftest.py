@@ -87,7 +87,7 @@ else:
 """
 """Stands in for clabe in a checkout's environment: ``main.py`` holds the names of its experiments."""
 
-_PROJECT = '[tool.clabe]\nconfig = "local/clabe.yml"\nprepare = "prepare.py"\nversions = ["v*"]\n'
+_PROJECT = '[tool.clabe]\nconfig = "local/clabe.yml"\nprepare = "prepare.py"\n'
 
 _PREPARE = "import pathlib\nprint('preparing')\npathlib.Path('prepared.txt').open('a').write('x')\n"
 

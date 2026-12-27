@@ -1289,7 +1289,7 @@
         "description": "The versions of a repository.",
         "properties": {
           "enabled": {
-            "description": "The repository offers versions (`[tool.clabe] versions`)",
+            "description": "The repository is the root of a git repository",
             "title": "Enabled",
             "type": "boolean"
           },
@@ -1680,7 +1680,7 @@
     },
     "/api/daemon/repositories/{name}/versions": {
       "get": {
-        "description": "The versions of a repository on this machine and those it offers; ``refresh`` asks its origin first.",
+        "description": "The tags of a repository and the other versions on this machine; ``refresh`` asks its origin first.",
         "operationId": "listing_api_daemon_repositories__name__versions_get",
         "parameters": [
           {

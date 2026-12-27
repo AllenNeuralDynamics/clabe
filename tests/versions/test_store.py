@@ -41,15 +41,24 @@ def _settings(rig, text: str = "a: 1", name: str = "local/clabe.yml") -> Path:
 
 
 class TestList:
-    def test_prod_then_the_offered_tags_then_what_is_here(self, rig):
+    def test_prod_then_the_tags_then_what_is_here(self, rig):
         first, _ = rig.release("v1"), rig.release("v2")
-        unlisted = rig.release("other")
+        untagged = rig.release("gone")
+        git(rig.repository, "push", "-q", "origin", f"{untagged}:refs/heads/side", ":refs/tags/gone")
+        git(rig.repository, "tag", "-d", "gone")
+        git(rig.repository, "fetch", "-q")
         store = rig.store()
         assert _states(store) == {store.head()[:7]: PROD, "v2": NEW, "v1": NEW}
         rig.prepare(first)
-        rig.prepare(unlisted)
-        assert sorted(list(_states(store).items())[1:]) == [("other", READY), ("v1", READY), ("v2", NEW)]
-        assert store.list()[-1].label == "other"
+        rig.prepare(untagged)
+        assert list(_states(store).items())[1:] == [("v2", NEW), ("v1", READY), (untagged[:7], READY)]
+
+    def test_a_tag_made_since_is_listed_after_a_fetch(self, rig):
+        store = rig.store()
+        rig.release("v1")
+        git(rig.repository, "tag", "-d", "v1")
+        assert not store.tagged() and len(store.list()) == 1
+        assert [v.label for v in store.list(refresh=True)][1:] == ["v1"]
 
     def test_release_names_are_kept_for_a_rig_that_is_offline(self, rig):
         first = rig.release("v1")
@@ -132,7 +141,6 @@ class TestPrepare:
         ("files", "reason"),
         [
             ({"prepare__py": "import sys\nprint('Bonsai packages failed')\nsys.exit(3)"}, "Bonsai packages failed"),
-            ({"verify__py": "raise SystemExit('no camera driver')"}, "no camera driver"),
             ({"prepare__py": None}, "prepare.py is not in this version"),
             ({"main__py": " "}, "no experiments"),
             ({"listing__json": "oops"}, "could not be listed"),
@@ -142,8 +150,6 @@ class TestPrepare:
         ],
     )
     def test_a_failure_leaves_it_broken_with_the_reason(self, rig, files, reason):
-        if "verify__py" in files:
-            files = files | {"pyproject__toml": prod_files()["pyproject.toml"] + 'verify = "verify.py"\n'}
         sha = rig.release("v1", **files)
         _settings(rig)
         with pytest.raises(VersionError, match=reason):
@@ -155,13 +161,10 @@ class TestPrepare:
         with pytest.raises(VersionError, match="not ready"):
             rig.store().ready_to_start(sha)
 
-    def test_the_scripts_a_version_does_not_declare_are_prod_s(self, rig):
+    def test_a_version_that_declares_no_script_uses_prod_s(self, rig):
         sha = rig.release("v1", pyproject__toml="[tool.clabe]\n")
-        text = prod_files()["pyproject.toml"] + 'verify = "verify.py"\n'  # v1 does not have it
-        commit(rig.repository, {"pyproject.toml": text, "verify.py": "raise SystemExit(1)"})
         rig.prepare(sha)
         assert (rig.store().path(sha) / "prepared.txt").is_file()
-        assert not any("Verify" in step for step in rig.steps)
 
     def test_uv_sync_is_the_default(self, rig, monkeypatch):
         sha = rig.release("v1", pyproject__toml="[tool.clabe]\n")

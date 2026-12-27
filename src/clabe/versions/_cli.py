@@ -35,7 +35,7 @@ class _VersionsCommand(CliCommand):
 
 
 class _ListVersionsCli(_VersionsCommand):
-    """List prod, the versions offered and those on this machine."""
+    """List prod, the tags and the other versions on this machine."""
 
     json_output: CliImplicitFlag[bool] = Field(default=False, alias="json", description="Print JSON")
 

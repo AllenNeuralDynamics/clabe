@@ -1,7 +1,7 @@
 # Versions
 
-A rig keeps one copy of each experiment repository: **prod**. When the repository offers versions, you can run another
-tag or commit from the same screen. Each version gets a folder and an environment of its own, so prod does not change.
+A rig keeps one copy of each experiment repository: **prod**. You can run another tag or commit from the
+same screen. Each version gets a folder and an environment of its own, so prod does not change.
 
 ```mermaid
 flowchart LR
@@ -11,12 +11,12 @@ flowchart LR
   kept --> other(("Run that version"))
 ```
 
-Offer them in the repository's `pyproject.toml` (every key is in
+Every tag of the repository is offered, the newest first; opening the screen or the page fetches new ones. A
+repository that needs more than `uv sync` to run names its script in `pyproject.toml` (every key is in
 [Configuration](../learn/configuration.md#pyprojecttoml)):
 
 ```toml
 [tool.clabe]
-versions = ["v*"]                # the tags to offer
 prepare = "scripts/deploy.ps1"   # makes a checkout runnable
 ```
 
@@ -24,7 +24,7 @@ prepare = "scripts/deploy.ps1"   # makes a checkout runnable
 
 Every launch starts on prod. A version shows its release's name, else its tag, else its short commit.
 
-- **In the terminal**: on the experiment screen, press ++v++, choose a version, and it opens in the same window.
+- **In the terminal**: on the experiment screen (shown when the repository has tags), press ++v++, choose a version, and it opens in the same window.
 - **On the rig's page or the hub**: use the **Version** list of the repository, then **Start**.
 - **From a script**: `clabe run --ref <tag or commit>`.
 
@@ -36,7 +36,7 @@ Every launch starts on prod. A version shows its release's name, else its tag, e
 | preparing | Being prepared now |
 | broken | Preparing it failed: reset it |
 
-Preparing checks out the code and its submodules, runs `prepare` and `verify`, and checks that the experiments load.
+Preparing checks out the code and its submodules, runs `prepare`, and checks that the experiments load.
 It happens once per version, and cancelling it leaves nothing behind. A version that is ready starts without a
 network. The last 3 used are kept.
 
@@ -57,8 +57,8 @@ Edit prod's file, not the copy.
 
 - **Reset** (the hammer, or ++r++ in the terminal's list) deletes a version's folder and prepares it again. Nothing is
   deleted while a program uses the folder.
-- **Repair prod** (the hammer with prod selected, or ++r++ on the experiment screen) runs `prepare` and `verify` again
-  in prod, at the commit it is on. From the terminal, the window closes and the repair continues on the rig's page.
+- **Repair prod** (the hammer with prod selected, or ++r++ on the experiment screen) runs `prepare` again in
+  prod, at the commit it is on. From the terminal, the window closes and the repair continues on the rig's page.
 
 Session records are kept: those of a deleted version move to `records` in the repository's versions folder.
 
@@ -71,7 +71,7 @@ Run them in the repository, or add `--repository <path>`.
 | Command | Does |
 |---|---|
 | `clabe run --ref <ref>` | Run that version, preparing it first if needed |
-| `clabe versions list [--json]` | Prod, the versions offered and those on this machine |
+| `clabe versions list [--json]` | Prod, the tags and the other versions on this machine |
 | `clabe versions prepare <ref>` | Prepare it ahead of time |
 | `clabe versions reset <ref>` | Delete it and prepare it again |
 | `clabe versions repair` | Repair prod; needs a clabe outside the repository's environment |

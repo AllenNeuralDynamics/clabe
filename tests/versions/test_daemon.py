@@ -100,12 +100,15 @@ def slow(rig):
     go.touch()
 
 
+def test_a_folder_that_is_not_a_git_repository_has_none(daemon):
+    (daemon.rig.repository / ".git").rename(daemon.rig.tmp / "git")
+    assert daemon.http.get(f"{REPO}/versions").json() == {"enabled": False, "versions": []}
+
+
 def test_listed_with_their_states(daemon):
     daemon.rig.release("v1")
     states = daemon.versions(refresh=True)
     assert list(states.values()) == ["prod", "new"] and states["v1"] == "new"
-    commit(daemon.rig.repository, {"pyproject.toml": "[tool.clabe]\n"})
-    assert daemon.http.get(f"{REPO}/versions").json() == {"enabled": False, "versions": []}
     assert daemon.http.get("/api/daemon/repositories/nope/versions").status_code == 404
 
 
@@ -190,12 +193,14 @@ def test_no_version_is_prepared_during_a_run_or_a_lease(daemon):
     assert daemon.start("v1", "reset").status_code == 409
 
     # another daemon finds the run in its version again, which nobody can delete
-    daemon.host.current().checked_out.release()
+    launched = daemon.host.current()
+    launched.checked_out.release()
     daemon.restart()
     assert daemon.host.busy() and daemon.http.get("/api/daemon/runs/current").json()["version"] == "v1"
     with pytest.raises(VersionError, match="in use"):
         daemon.rig.store().reset(sha, print, threading.Event())
     (daemon.rig.store().path(sha) / "hold.txt").unlink()
+    _until(lambda: launched.process.poll() is not None)  # its parent is still this process, which has to reap it
     _until(lambda: not daemon.host.busy())
     assert daemon.start("v1", "reset").status_code == 202
     assert daemon.ended()["status"] == "done"

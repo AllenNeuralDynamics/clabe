@@ -19,18 +19,13 @@ def test_reads_the_table(tmp_path):
     assert read_project(root).config == Path("settings/rig.yml")
 
 
-def test_reads_the_version_keys(tmp_path):
-    root = _write(
-        tmp_path, '[tool.clabe]\nprepare = "scripts/deploy.ps1"\nverify = "scripts/v.py"\nversions = ["2026*"]\n'
-    )
-    project = read_project(root)
-    assert (project.prepare, project.verify) == (Path("scripts/deploy.ps1"), Path("scripts/v.py"))
-    assert project.versions == ["2026*"]
-    assert read_project(_write(tmp_path / "none", "[tool.clabe]\n")).versions is None
+def test_reads_prepare(tmp_path):
+    root = _write(tmp_path, '[tool.clabe]\nprepare = "scripts/deploy.ps1"\n')
+    assert read_project(root).prepare == Path("scripts/deploy.ps1")
 
 
-@pytest.mark.parametrize("line", ['prepare = "../x.ps1"', 'verify = "C:/x.ps1"', 'versions = "2026*"'])
-def test_wrong_version_keys_are_refused(tmp_path, line):
+@pytest.mark.parametrize("line", ['prepare = "../x.ps1"', 'prepare = "C:/x.ps1"'])
+def test_a_prepare_outside_the_repository_is_refused(tmp_path, line):
     with pytest.raises(ProjectError, match=line.split()[0]):
         read_project(_write(tmp_path, f"[tool.clabe]\n{line}\n"))
 
