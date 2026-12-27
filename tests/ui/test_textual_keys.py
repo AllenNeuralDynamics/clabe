@@ -157,3 +157,13 @@ def test_actions_are_not_in_the_api():
     assert _VERSIONS.answer_schema() == {"enum": ["[a]", "b"]}
     with pytest.raises(AnswerRejected):
         _VERSIONS.validate_answer(Action("x", "Other"))
+
+
+@pytest.mark.asyncio
+async def test_a_long_note_is_shown_whole():
+    app = _LauncherApp(show_logs=False)
+    async with app.run_test(size=(60, 24)) as pilot:
+        note = ("word " * 30, MessageLevel.ERROR)
+        await app.ask_pick(PickRequest(label="Rig", options=["a"], note=note), queue.Queue())
+        await pilot.pause()
+        assert app.query_one(".clabe-note", Label).size.height > 1

@@ -121,7 +121,7 @@ Screen { layout: vertical; }
 #clabe-processes { height: auto; min-height: 3; max-height: 8; border: round $warning; padding: 0 1; display: none; }
 #clabe-prompt { height: auto; padding: 0 1; border: round $success; }
 #clabe-prompt Label { margin: 0; height: 1; }
-#clabe-prompt .clabe-note { height: auto; }
+#clabe-prompt .clabe-note { width: 100%; height: auto; }
 #clabe-prompt Input { border: none; height: 1; padding: 0; }
 #clabe-prompt OptionList { max-height: 10; border: none; padding: 0; }
 #clabe-logs { height: 1fr; border: round $primary; padding: 0 1; }
@@ -860,6 +860,9 @@ class TextualClient:
         ):
             return
         key = getattr(request, "field", None) or getattr(request, "label", None) or request.prompt_kind
+        if isinstance(request, PickRequest):
+            shown = {choice.value: choice.display for choice in request.choices()}
+            value = " ".join(shown.get(str(value), str(value)).split())
         self._ensure()
         line = Text(f"[{_local_time()}] ", style="dim")
         line.append("› ", style="dim")

@@ -259,6 +259,13 @@ class TestTextualClient:
         echoed = [line.plain for line in client.written]
         assert any("Subject: mouse" in line for line in echoed)
 
+    def test_a_pick_is_echoed_as_it_was_shown(self, client, monkeypatch):
+        from clabe.ui import Choice, PickRequest
+
+        monkeypatch.setattr(client, "_ask_pick", lambda request: "4b1d")
+        assert client.ask(PickRequest(label="Version", options=[Choice("4b1d", "v1   ready")])) == "4b1d"
+        assert "Version: v1 ready" in client.written[0].plain
+
     def test_number_is_asked_as_text(self, client, monkeypatch):
         from clabe.ui import NumberRequest
 

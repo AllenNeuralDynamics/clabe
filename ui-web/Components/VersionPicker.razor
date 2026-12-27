@@ -1,0 +1,92 @@
+@* The version of a repository this page shows: a list with each one's state, a box for any tag or commit, and the
+   hammer that resets it (or repairs prod). *@
+
+<div class="version-picker" @onkeydown="OnKey">
+    <button type="button" class="sm current" aria-expanded="@(_open ? "true" : "false")" disabled="@Disabled" @ref="_toggle"
+            aria-label="@($"Version {Selected.Label}, {State(Selected)}")" title="@Title(Selected)" @onclick="() => _open = !_open">
+        <span class="subtle">Version</span>
+        <strong class="truncate">@Selected.Label</strong>
+        @if (Selected.State == "prod")
+        {
+            <span class="chip accent plain">prod</span>
+        }
+        <HubIcon Name="down" Size="12" />
+    </button>
+    <button type="button" class="sm icon hammer" disabled="@(Disabled || Selected.State == "new")" aria-label="@Hammer" title="@Hammer" @onclick="() => OnHammer.InvokeAsync()">
+        <HubIcon Name="hammer" Size="14" />
+    </button>
+
+    @if (_open)
+    {
+        <div class="shade" @onclick="Close"></div>
+        <div class="popover" role="group" aria-label="Versions">
+            <div class="versions">
+                @foreach (var version in Versions)
+                {
+                    <button type="button" class="menu-item @(version.Commit == Selected.Commit ? "active" : "")" title="@Title(version)"
+                            aria-current="@(version.Commit == Selected.Commit ? "true" : null)" @onclick="() => Select(version)" @key="version.Commit">
+                        <span class="truncate">@version.Label</span>
+                        <span class="chip plain @(version.State switch { "prod" => "accent", "ready" => "ok", "broken" => "failed", "preparing" => "running", _ => "" })">@State(version)</span>
+                    </button>
+                }
+            </div>
+            <form class="own" @onsubmit="Use">
+                <input aria-label="Tag or commit" placeholder="Tag or commit" autocomplete="off" spellcheck="false" @bind="_ref" @bind:event="oninput" />
+                <button type="submit" class="sm" disabled="@string.IsNullOrWhiteSpace(_ref)">Use</button>
+            </form>
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public List<VersionInfo> Versions { get; set; } = [];
+    [Parameter, EditorRequired] public VersionInfo Selected { get; set; } = default!;
+    [Parameter] public bool Disabled { get; set; }
+    [Parameter] public EventCallback<VersionInfo> OnSelect { get; set; }
+    /// <summary>A tag or a commit typed.</summary>
+    [Parameter] public EventCallback<string> OnRef { get; set; }
+    [Parameter] public EventCallback OnHammer { get; set; }
+
+    private ElementReference _toggle;
+    private bool _open;
+    private string _ref = "";
+
+    private string Hammer => Selected.State == "prod" ? "Repair prod" : "Reset this version";
+
+    /// <summary>A version's state, as shown.</summary>
+    public static string State(VersionInfo version) => version.State == "new" ? "needs preparing" : version.State;
+
+    private static string Title(VersionInfo version) => version.Tag is { } tag ? $"{tag}, {version.Commit[..7]}" : version.Commit[..7];
+
+    private async Task Close()
+    {
+        _open = false;
+        await _toggle.FocusAsync();
+    }
+
+    private async Task Select(VersionInfo version)
+    {
+        await Close();
+        await OnSelect.InvokeAsync(version);
+    }
+
+    private async Task Use()
+    {
+        if (string.IsNullOrWhiteSpace(_ref))
+        {
+            return;
+        }
+        var typed = _ref.Trim();
+        _ref = "";
+        await Close();
+        await OnRef.InvokeAsync(typed);
+    }
+
+    private async Task OnKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape" && _open)
+        {
+            await Close();
+        }
+    }
+}

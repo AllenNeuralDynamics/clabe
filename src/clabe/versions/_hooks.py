@@ -122,7 +122,7 @@ def run(args: Sequence[str], *, cwd: Path, log: Path, cancelled: threading.Event
 def check(what: str, args: Sequence[str], *, cwd: Path, log: Path, cancelled: threading.Event) -> None:
     """`run`, with an error naming ``what`` and the end of the log when the command fails."""
     if code := run(args, cwd=cwd, log=log, cancelled=cancelled):
-        raise VersionError(f"{what} failed (exit code {code}): {' / '.join(tail(log, 5))}")
+        raise VersionError(f"{what} failed (exit code {code}): {said(log)}")
 
 
 def script_command(script: Path) -> list[str]:
@@ -168,6 +168,13 @@ def _hook_environment() -> dict[str, str]:
 def _key(path: str | Path) -> str:
     """A path to compare with others."""
     return os.path.normcase(os.path.abspath(path))
+
+
+def said(log: Path) -> str:
+    """The end of what the last command of a log printed, in one line."""
+    lines = tail(log)
+    start = max((index for index, line in enumerate(lines) if line.startswith("> ")), default=-1)
+    return " / ".join(lines[start + 1 :][-5:]) or "it printed nothing."
 
 
 def tail(log: Path, lines: int = 40) -> list[str]:

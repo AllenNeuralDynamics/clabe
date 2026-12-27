@@ -35,7 +35,7 @@ from ..launcher._session_lock import SessionAlreadyRunningError, single_session_
 from ..settings import EnvSettings
 from ..workflow import ExperimentListing
 from . import _files, _git
-from ._hooks import VersionCancelled, VersionError, check, run, script_command, tail
+from ._hooks import VersionCancelled, VersionError, check, run, said, script_command
 from ._releases import cached_names, label, release_names
 
 logger = logging.getLogger(__name__)
@@ -516,7 +516,7 @@ class VersionStore:
             run(args, cwd=checkout, log=log, cancelled=cancelled, output=output)
             listing = ExperimentListing.model_validate_json(output.read_bytes())
         except ValidationError as exc:
-            raise VersionError(f"The experiments could not be listed: {' / '.join(tail(log, 5))}") from exc
+            raise VersionError(f"The experiments could not be listed: {said(log)}") from exc
         finally:
             output.unlink(missing_ok=True)
         if listing.errors:

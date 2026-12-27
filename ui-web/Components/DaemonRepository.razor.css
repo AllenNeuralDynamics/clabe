@@ -1,8 +1,10 @@
-.repo { overflow: hidden; }
+.repo { overflow: visible; } /* the list of versions hangs over it */
 header {
     display: flex; align-items: center; gap: var(--s3);
     padding: var(--s3) var(--s4); border-bottom: 1px solid var(--border); background: var(--surface-2);
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
 }
+.not-prod { padding: var(--s2) var(--s4); background: var(--accent-soft); color: var(--accent); border-bottom: 1px solid var(--border); }
 .ic {
     display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto;
     width: 30px; height: 30px; border-radius: var(--radius);
@@ -12,7 +14,7 @@ header {
 h3 { font-size: var(--text-md); font-weight: 650; }
 .repo-path { font-size: var(--text-xs); }
 .hits { white-space: nowrap; }
-header button { color: var(--text-3); padding: 0; }
+header > button { color: var(--text-3); padding: 0; }
 .state { padding: var(--s4); display: flex; flex-direction: column; align-items: flex-start; gap: var(--s2); }
 .state.subtle { flex-direction: row; align-items: center; }
 .experiments { list-style: none; margin: 0; padding: 0; }
@@ -22,6 +24,7 @@ header button { color: var(--text-3); padding: 0; }
 }
 .experiments li + li { border-top: 1px solid var(--border); }
 .experiments li:hover { background: var(--surface-2); }
+.experiments li:last-child { border-radius: 0 0 var(--radius-lg) var(--radius-lg); }
 .exp { min-width: 0; flex: 1; }
 .exp-title { display: flex; align-items: baseline; gap: var(--s2); }
 .file { font-size: var(--text-xs); }

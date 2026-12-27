@@ -1,4 +1,5 @@
-@* A repository on the machine and its experiments, listed at once, each with Start. *@
+@* A repository on the machine and its experiments, listed at once, each with Start; and, when it offers versions, the
+   version they are of: prod on every visit, until another one is chosen. *@
 @inject DaemonApi Daemon
 
 <section class="repo card flush" aria-labelledby="@HeadingId">
@@ -8,16 +9,46 @@
             <h3 id="@HeadingId">@Repository.Name</h3>
             <span class="repo-path mono subtle truncate" title="@Repository.Path">@Repository.Path</span>
         </div>
-        @if (_listing is { } listing)
+        @if (_versions is { } versions && Selected is { } shown)
+        {
+            <VersionPicker Versions="versions" Selected="shown" Disabled="Working" OnSelect="Choose" OnRef="Prepare" OnHammer="() => _confirm = true" />
+        }
+        @if (_listing is { } listing && !Working)
         {
             <span class="hits subtle small">@listing.Experiments.Count experiment@(listing.Experiments.Count == 1 ? "" : "s")</span>
             <button type="button" class="ghost icon sm" aria-label="List the experiments of @Repository.Name again" title="List again" @onclick="Load"><HubIcon Name="refresh" Size="14" /></button>
         }
     </header>
 
+    @if (_selected is not null)
+    {
+        <div class="not-prod small">Not prod. The next visit starts on prod again.</div>
+    }
     @if (!Repository.Exists)
     {
         <div class="state"><div class="alert error">This folder does not exist on the machine.</div></div>
+    }
+    else if (Working)
+    {
+        <VersionTaskView Task="Task!" OnCancel="Cancel" />
+    }
+    else if (_selected is { State: "broken" } broken)
+    {
+        <div class="state" role="alert">
+            <span class="chip failed">broken</span>
+            <span>This version could not be prepared: @broken.Error</span>
+            <div class="actions">
+                <button type="button" class="primary sm" @onclick="() => _confirm = true"><HubIcon Name="hammer" Size="13" /> Reset this version</button>
+                <button type="button" class="sm" @onclick="BackToProd">Back to prod</button>
+            </div>
+        </div>
+    }
+    else if (_failed is not null)
+    {
+        <div class="state">
+            <div class="alert error" role="alert"><span>@_failed</span></div>
+            <button type="button" class="sm" @onclick="BackToProd">Back to prod</button>
+        </div>
     }
     else if (_error is not null)
     {
@@ -51,8 +82,8 @@
                         }
                     </div>
                     <button type="button" class="primary sm start" disabled="@Busy" aria-label="Start @experiment.Name"
-                            title="@(Busy ? "A run is going on this machine" : $"Start {experiment.Name}")"
-                            @onclick="() => OnStart.InvokeAsync(experiment)">
+                            title="@(Busy ? "This machine is busy" : $"Start {experiment.Name}")"
+                            @onclick="() => OnStart.InvokeAsync((experiment, _selected?.Commit))">
                         <HubIcon Name="play" Size="12" /> Start
                     </button>
                 </li>
@@ -65,21 +96,159 @@
     }
 </section>
 
+@if (_confirm && Selected is { } target)
+{
+    <ReportConfirm Title="@ConfirmTitle(target)" Danger="true" ConfirmText="@(_selected is null ? "Repair prod" : "Reset")" Message="@ConfirmMessage(target)"
+                   OnConfirm="Reset" OnCancel="() => _confirm = false" />
+}
+
 @code {
     [Parameter, EditorRequired] public RepositoryInfo Repository { get; set; } = default!;
     [Parameter] public bool Busy { get; set; }
-    [Parameter] public EventCallback<ExperimentInfo> OnStart { get; set; }
+    /// <summary>The version of this repository being prepared, reset or repaired, or the last one that was.</summary>
+    [Parameter] public VersionTask? Task { get; set; }
+    /// <summary>Ask at once whether to repair prod.</summary>
+    [Parameter] public bool OfferRepair { get; set; }
+    /// <summary>An experiment to start, and the commit of its version (null: prod).</summary>
+    [Parameter] public EventCallback<(ExperimentInfo Experiment, string? Commit)> OnStart { get; set; }
+    [Parameter] public EventCallback<VersionTask> OnTask { get; set; }
 
     private ExperimentListing? _listing;
     private string? _error;
+    private List<VersionInfo>? _versions;
+    private VersionInfo? _selected; // null: prod
+    private string? _failed;
+    private bool _confirm;
+    private bool _working;
 
     private string HeadingId => "repo-" + Convert.ToHexString(System.Text.Encoding.UTF8.GetBytes(Repository.Name));
 
+    private bool Working => Task is { Status: "running" };
+
+    private VersionInfo? Selected => _selected ?? _versions?.FirstOrDefault(v => v.State == "prod");
+
+    private static string ConfirmTitle(VersionInfo version) =>
+        version.State == "prod" ? "Repair prod?" : $"Reset {version.Label}?";
+
+    private static string ConfirmMessage(VersionInfo version) => version.State == "prod"
+        ? $"This prepares {version.Label} again, in place. Prod cannot be used until it finishes. Settings and session records are kept."
+        : "This deletes the version's folder and prepares it again. It takes several minutes. Session records are kept.";
+
     protected override async Task OnInitializedAsync()
     {
-        if (Repository.Exists)
+        if (!Repository.Exists)
+        {
+            return;
+        }
+        var listing = Working ? System.Threading.Tasks.Task.CompletedTask : Load();
+        _versions = await Daemon.VersionsAsync(Repository.Name);
+        _confirm = OfferRepair && _versions is not null;
+        StateHasChanged();
+        if (_versions is not null)
+        {
+            await ReloadVersions(refresh: true);
+        }
+        await listing;
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var ended = _working && !Working;
+        _working = Working;
+        if (ended)
+        {
+            await Ended(Task!);
+        }
+    }
+
+    /// <summary>Shows what a task that ended left.</summary>
+    private async Task Ended(VersionTask task)
+    {
+        if (task.Status == "cancelled" && task.Action != "repair")
+        {
+            _selected = null;
+        }
+        await ReloadVersions();
+        _failed = task.Status switch
+        {
+            "failed" => task.Error,
+            "cancelled" when task.Action == "repair" => "Prod may not run until it is repaired: the repair was cancelled.",
+            _ => null,
+        };
+        if (_failed is null)
         {
             await Load();
+        }
+    }
+
+    private async Task ReloadVersions(bool refresh = false)
+    {
+        _versions = await Daemon.VersionsAsync(Repository.Name, refresh) ?? _versions;
+        if (_selected is { } selected)
+        {
+            _selected = _versions?.FirstOrDefault(v => v.Commit == selected.Commit) ?? selected;
+        }
+    }
+
+    private async Task Choose(VersionInfo version)
+    {
+        _failed = null;
+        _selected = version.State == "prod" ? null : version;
+        if (version.State is "new" or "preparing")
+        {
+            await Start("prepare", version.Commit);
+        }
+        else if (version.State != "broken")
+        {
+            await Load();
+        }
+    }
+
+    private Task Prepare(string reference) => Start("prepare", reference);
+
+    private Task BackToProd()
+    {
+        _failed = null;
+        _selected = null;
+        return Load();
+    }
+
+    private async Task Reset()
+    {
+        await Start(_selected is null ? "repair" : "reset", _selected?.Commit);
+        _confirm = false;
+    }
+
+    private async Task Start(string action, string? reference)
+    {
+        _failed = null;
+        _listing = null; // never the experiments of another version
+        try
+        {
+            var task = await Daemon.StartVersionAsync(Repository.Name, action, reference);
+            if (action != "repair")
+            {
+                var known = _versions?.FirstOrDefault(v => v.Commit == task.Ref);
+                _selected = known is { State: "prod" } ? null : known ?? new VersionInfo(task.Ref, task.Label, "new");
+            }
+            _working = true;
+            await OnTask.InvokeAsync(task);
+        }
+        catch (Exception exc) when (exc is InvalidOperationException or HttpRequestException)
+        {
+            _failed = exc.Message;
+        }
+    }
+
+    private async Task Cancel()
+    {
+        try
+        {
+            await Daemon.CancelVersionTaskAsync();
+        }
+        catch (InvalidOperationException)
+        {
+            // it ended meanwhile
         }
     }
 
@@ -87,13 +256,21 @@
     {
         _error = null;
         _listing = null;
+        var version = _selected?.Commit;
         try
         {
-            _listing = await Daemon.ExperimentsAsync(Repository.Name);
+            var listing = await Daemon.ExperimentsAsync(Repository.Name, version);
+            if (version == _selected?.Commit)
+            {
+                _listing = listing;
+            }
         }
         catch (Exception exc) when (exc is InvalidOperationException or HttpRequestException)
         {
-            _error = exc.Message;
+            if (version == _selected?.Commit)
+            {
+                _error = exc.Message;
+            }
         }
     }
 }
