@@ -58,7 +58,7 @@ def read_project(root: Path) -> ProjectConfig:
     """
     table = _table(root) or {}
     if unknown := sorted(set(table) - set(ProjectConfig.model_fields)):
-        logger.warning("Unknown keys in [tool.clabe] of %s: %s", root / "pyproject.toml", ", ".join(unknown))
+        logger.warning("Unknown tool.clabe keys in %s: %s", root / "pyproject.toml", ", ".join(unknown))
     try:
         return ProjectConfig.model_validate(table)
     except ValidationError as exc:

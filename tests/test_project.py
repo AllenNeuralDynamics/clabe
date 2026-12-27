@@ -43,8 +43,8 @@ def test_an_unreadable_file_or_a_wrong_table_is_refused(tmp_path):
 
 def test_unknown_keys_are_reported(tmp_path, caplog):
     caplog.set_level(logging.WARNING, logger="clabe._project")
-    read_project(_write(tmp_path, "[tool.clabe]\nconfg = 1\n"))
-    assert "confg" in caplog.text
+    read_project(_write(tmp_path, "[tool.clabe]\nother = 1\n"))
+    assert "other" in caplog.text
 
 
 def test_the_root_is_the_nearest_folder_with_the_table(tmp_path):
