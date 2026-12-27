@@ -13,7 +13,7 @@ flowchart LR
   end
   run -->|"lease, commands :24070"| worker
   app --> data
-  run -. "reads over the share" .-> data
+  run -. "reads the share" .-> data
 ```
 
 The [two-PC example](../docs_examples/remote_execution.md) is the full script.

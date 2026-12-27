@@ -15,33 +15,16 @@ hide:
 
 </div>
 
-<div class="clabe-map" role="group" aria-label="How clabe fits together" markdown>
-<div class="clabe-map__rig" markdown>
-<p class="clabe-map__place">On each rig</p>
-<p class="clabe-map__box clabe-map__source" markdown="span">[main.py](learn/workflows.md)<small>your steps</small></p>
-<p class="clabe-map__link clabe-map__start">clabe run</p>
-<div class="clabe-map__run" markdown>
-<p class="clabe-map__title" markdown="span">[Run](learn/workflows.md)</p>
-<ol>
-<li class="done">session</li>
-<li class="now">trials<small>waiting for an answer</small></li>
-<li>review</li>
-<li>register</li>
-</ol>
-</div>
-<p class="clabe-map__link clabe-map__link--back clabe-map__save">records</p>
-<p class="clabe-map__box clabe-map__records" markdown="span">[Records](learn/records.md)<small>every step and answer</small></p>
-<p class="clabe-map__box clabe-map__daemon" markdown="span">[Daemon](rigs/set-up.md)<small>starts runs and serves them to the network</small></p>
-</div>
-<p class="clabe-map__link clabe-map__link--both clabe-map__ask">prompts<span>answers</span></p>
-<div class="clabe-map__clients" markdown>
-<p class="clabe-map__box" markdown="span">[Terminal](learn/prompts.md)</p>
-<p class="clabe-map__box" markdown="span">[Browser](learn/prompts.md)</p>
-<p class="clabe-map__box" markdown="span">[Agent](rigs/agents.md)</p>
-</div>
-<p class="clabe-map__link clabe-map__link--back clabe-map__follow">follows</p>
-<p class="clabe-map__box clabe-map__hub" markdown="span">[Hub](rigs/hub.md)<small>all rigs, optional</small></p>
-</div>
+```mermaid
+flowchart LR
+  subgraph rig["On each rig"]
+    wf["main.py<br/><small>your steps</small>"] -->|clabe run| run(("Run"))
+    run --> records["Records<br/><small>every step and answer</small>"]
+    daemon["Daemon<br/><small>starts and serves runs</small>"] --> run
+  end
+  run <-->|prompts, answers| clients["Terminal,<br/>browser, agent"]
+  hub["Hub<br/><small>all rigs, optional</small>"] -->|follows| daemon
+```
 
 ```python
 # main.py
