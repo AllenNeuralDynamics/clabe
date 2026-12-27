@@ -117,7 +117,7 @@ def test_a_ready_version_is_chosen_from_the_list(screen):
 def test_a_new_one_is_prepared_with_its_steps_shown(screen):
     sha = screen.rig.release("other", **{"exit.txt": "0"})
     assert screen.choose(V, "", "", texts=["nope", "other"]).commit == sha
-    assert "nope" in screen.said() and "Preparing other" in screen.said() and "Done: Prepare" in screen.said()
+    assert "nope" in screen.said() and "Preparing other" in screen.said() and "Done: Set up" in screen.said()
     assert screen.rig.store().info(sha).state is VersionState.READY
 
 

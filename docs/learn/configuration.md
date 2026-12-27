@@ -44,21 +44,21 @@ What is the same on every rig goes in the experiment repository's `pyproject.tom
 ```toml
 [tool.clabe]
 config = "settings/rig.yml"
-prepare = "scripts/deploy.ps1"
+setup = "scripts/deploy.ps1"
 ```
 
 | Key | Default | Meaning |
 |---|---|---|
 | `config` | `local/clabe.yml` | This checkout's `clabe.yml` |
-| `prepare` | `uv sync` | The script that makes a fresh checkout, such as a [version](../rigs/versions.md), runnable (`.ps1`, `.py`, `.cmd`, `.bat`) |
+| `setup` | `uv sync` | The script that makes a fresh checkout, such as a [version](../rigs/versions.md), runnable (`.ps1`, `.py`, `.cmd`, `.bat`) |
 
 - Paths are relative to the repository's root and stay inside it.
 - The root is the nearest folder, from the working directory upwards, whose `pyproject.toml` has a `[tool.clabe]` table;
   without one, the working directory.
 - A declared `config` that does not exist is skipped with a warning; the default is optional.
-- `prepare` runs in the checkout's root, without anyone to answer it: a non-zero exit code is a failure, and the end of
+- `setup` runs in the checkout's root, without anyone to answer it: a non-zero exit code is a failure, and the end of
   its output is shown. It can end with checks of its own.
-- A version that does not declare `prepare` uses the path prod declares.
+- A version that does not declare `setup` uses the path prod declares.
 
 ## Stores
 

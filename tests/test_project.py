@@ -19,13 +19,13 @@ def test_reads_the_table(tmp_path):
     assert read_project(root).config == Path("settings/rig.yml")
 
 
-def test_reads_prepare(tmp_path):
-    root = _write(tmp_path, '[tool.clabe]\nprepare = "scripts/deploy.ps1"\n')
-    assert read_project(root).prepare == Path("scripts/deploy.ps1")
+def test_reads_setup(tmp_path):
+    root = _write(tmp_path, '[tool.clabe]\nsetup = "scripts/deploy.ps1"\n')
+    assert read_project(root).setup == Path("scripts/deploy.ps1")
 
 
-@pytest.mark.parametrize("line", ['prepare = "../x.ps1"', 'prepare = "C:/x.ps1"'])
-def test_a_prepare_outside_the_repository_is_refused(tmp_path, line):
+@pytest.mark.parametrize("line", ['setup = "../x.ps1"', 'setup = "C:/x.ps1"'])
+def test_a_setup_outside_the_repository_is_refused(tmp_path, line):
     with pytest.raises(ProjectError, match=line.split()[0]):
         read_project(_write(tmp_path, f"[tool.clabe]\n{line}\n"))
 

@@ -283,19 +283,19 @@ class TestSettings:
 
     @pytest.mark.parametrize("declared", ["", 'config = "local/other.yml"\n'])
     def test_a_version_that_declares_none_gets_it_as_the_default_file(self, rig, declared):
-        sha = rig.release("v1", pyproject__toml='[tool.clabe]\nprepare = "prepare.py"\n')
+        sha = rig.release("v1", pyproject__toml='[tool.clabe]\nsetup = "prepare.py"\n')
         commit(rig.repository, {"pyproject.toml": f"[tool.clabe]\n{declared}"})
         _settings(rig, "a: 1", "local/other.yml" if declared else "local/clabe.yml")
         assert (self._start(rig, sha) / "local" / "clabe.yml").read_text() == "a: 1"
 
     def test_no_file_anywhere_is_fine(self, rig):
-        sha = rig.release("v1", pyproject__toml='[tool.clabe]\nprepare = "prepare.py"\n')
+        sha = rig.release("v1", pyproject__toml='[tool.clabe]\nsetup = "prepare.py"\n')
         commit(rig.repository, {"pyproject.toml": "[tool.clabe]\n"})
         assert not (self._start(rig, sha) / "local").exists()
 
     @pytest.mark.parametrize("tracked", [True, False])
     def test_a_version_that_has_its_own_default_file_keeps_it(self, rig, tracked):
-        files = {"pyproject__toml": '[tool.clabe]\nprepare = "prepare.py"\n'}
+        files = {"pyproject__toml": '[tool.clabe]\nsetup = "prepare.py"\n'}
         if tracked:
             files |= {"local/clabe.yml": "own", "__gitignore": "prepared.txt\n"}
         else:

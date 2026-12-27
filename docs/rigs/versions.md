@@ -17,7 +17,7 @@ repository that needs more than `uv sync` to run names its script in `pyproject.
 
 ```toml
 [tool.clabe]
-prepare = "scripts/deploy.ps1"   # makes a checkout runnable
+setup = "scripts/deploy.ps1"   # makes a checkout runnable
 ```
 
 ## Choose a version
@@ -36,7 +36,7 @@ Every launch starts on prod. A version shows its tag, else its short commit.
 | preparing | Being prepared now |
 | broken | Preparing it failed: reset it |
 
-Preparing checks out the code and its submodules, runs `prepare`, and checks that the experiments load.
+Preparing checks out the code and its submodules, runs `setup`, and checks that the experiments load.
 It happens once per version, and cancelling it leaves nothing behind. A version that is ready starts without a
 network. The last 3 used are kept.
 
@@ -57,7 +57,7 @@ Edit prod's file, not the copy.
 
 - **Reset** (the hammer, or ++r++ in the terminal's list) deletes a version's folder and prepares it again. Nothing is
   deleted while a program uses the folder.
-- **Repair prod** (the hammer with prod selected, or ++r++ on the experiment screen) runs `prepare` again in
+- **Repair prod** (the hammer with prod selected, or ++r++ on the experiment screen) runs `setup` again in
   prod, at the commit it is on. From the terminal, the window closes and the repair continues on the rig's page.
 
 Session records are kept: those of a deleted version move to `records` in the repository's versions folder.

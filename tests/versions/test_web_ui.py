@@ -25,7 +25,7 @@ pytestmark = pytest.mark.skipif(not (STATIC_DIR / "index.html").is_file(), reaso
 
 @pytest.fixture
 def url(rig, monkeypatch):
-    """The page of the rig's daemon; its versions wait in ``prepare`` until ``go`` exists."""
+    """The page of the rig's daemon; its versions wait in ``setup`` until ``go`` exists."""
     monkeypatch.setenv("RAN", str(rig.tmp / "ran.json"))
     settings = DaemonSettings(
         port=free_port("127.0.0.1", 18670),
@@ -51,7 +51,7 @@ def url(rig, monkeypatch):
 
 
 def _waiting(rig, fails: bool = False) -> str:
-    """A ``prepare`` that waits for the test, then works, or fails while ``bad`` exists."""
+    """A ``setup`` that waits for the test, then works, or fails while ``bad`` exists."""
     go, bad = str(rig.tmp / "go"), str(rig.tmp / "bad")
     return (
         "import pathlib, sys, time\n"
@@ -82,7 +82,7 @@ def test_a_version_is_prepared_and_started(page, rig, url):  # noqa: F811
 
     _pick(page, "v1")
     page.get_by_text("Not prod. The next visit starts on prod again.").wait_for()
-    page.get_by_text("Now: Prepare (prepare.py)").wait_for()
+    page.get_by_text("Now: Set up (prepare.py)").wait_for()
     assert page.get_by_role("button", name="Version v1").is_disabled()
     page.get_by_role("button", name="Cancel").click()
     page.get_by_role("button", name="Start alpha").wait_for()  # back on prod

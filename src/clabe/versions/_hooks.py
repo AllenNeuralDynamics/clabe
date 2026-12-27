@@ -54,7 +54,7 @@ def check(what: str, args: Sequence[str], *, cwd: Path, log: Path, cancelled: th
 
 
 def script_command(script: Path) -> list[str]:
-    """How to run a ``prepare`` script, by its suffix."""
+    """How to run a ``setup`` script, by its suffix."""
     match script.suffix.lower():
         case ".ps1":
             return ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)]

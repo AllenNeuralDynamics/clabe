@@ -283,7 +283,7 @@ class VersionStore:
         return self.info(commit)
 
     def repair(self, report: Report, cancelled: threading.Event) -> None:
-        """Runs ``prepare`` again in prod, at the commit it is on.
+        """Runs ``setup`` again in prod, at the commit it is on.
 
         Raises:
             VersionCancelled: ``cancelled`` was set.
@@ -453,9 +453,9 @@ class VersionStore:
 
     def _setup(self, checkout: Path, project: ProjectConfig, log: Path, cancelled: threading.Event) -> list[_Step]:
         """The steps that make ``checkout`` runnable, and check that it is."""
-        script = project.prepare
+        script = project.setup
 
-        def prepare() -> None:
+        def set_up() -> None:
             if script is None:
                 check("uv sync", ["uv", "sync"], cwd=checkout, log=log, cancelled=cancelled)
                 return
@@ -465,18 +465,18 @@ class VersionStore:
             check(name, script_command(path), cwd=checkout, log=log, cancelled=cancelled)
 
         return [
-            _Step(f"Prepare ({script.as_posix() if script else 'uv sync'})", prepare),
+            _Step(f"Set up ({script.as_posix() if script else 'uv sync'})", set_up),
             _Step("Check the experiments load", lambda: self._check_loads(checkout, log, cancelled)),
         ]
 
     def _declared(self, commit: str) -> ProjectConfig:
-        """A version's ``[tool.clabe]``, with prod's ``prepare`` when it does not declare one."""
+        """A version's ``[tool.clabe]``, with prod's ``setup`` when it does not declare one."""
         try:
             text = self._git.read_file_at(commit, "pyproject.toml") or ""
             own = parse_project(text, f"pyproject.toml of {commit[:7]}")
         except ProjectError as exc:
             raise VersionError(str(exc)) from exc
-        return own.model_copy(update={"prepare": own.prepare or self.project().prepare})
+        return own.model_copy(update={"setup": own.setup or self.project().setup})
 
     def _check_clabe(self, commit: str) -> None:
         """Refuses a version whose ``uv.lock`` has a clabe that cannot be started by this one."""

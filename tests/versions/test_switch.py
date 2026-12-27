@@ -72,7 +72,7 @@ class TestRef:
         sha = here.release("v1", **{"exit.txt": "7"})
         assert _clabe(monkeypatch, "run", "main.py", "--ref", "v1", "--allow-dirty") == 7
         out = capfd.readouterr().out
-        assert out.index("Preparing v1") < out.index("Prepare (prepare.py)") < out.index("Starting v1...")
+        assert out.index("Preparing v1") < out.index("Set up (prepare.py)") < out.index("Starting v1...")
         ran = _ran(here)
         assert ran["args"] == ["run", "main.py", "--allow-dirty"]
         assert Path(ran["cwd"]) == here.store().path(sha)

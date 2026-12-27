@@ -92,7 +92,7 @@ def daemon(rig, monkeypatch):
 
 @pytest.fixture
 def slow(rig):
-    """The tag of a version whose ``prepare`` waits until the file it gives exists."""
+    """The tag of a version whose ``setup`` waits until the file it gives exists."""
     go = rig.tmp / "go"
     script = f"import pathlib, time\nprint('waiting')\nwhile not pathlib.Path({str(go)!r}).exists(): time.sleep(0.05)"
     rig.release("slow", prepare__py=script)
