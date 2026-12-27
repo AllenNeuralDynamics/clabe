@@ -52,6 +52,8 @@ def arguments(cli: Any) -> list[str]:
     forwarded = [flag for field, flag in _FLAGS if getattr(cli, field, False)]
     if getattr(cli, "clabe_yml", None):
         forwarded.append(f"--clabe-yml={Path(cli.clabe_yml).resolve()}")
+    if getattr(cli, "ref", None):
+        forwarded.append(f"--ref={cli.ref}")
     return forwarded
 
 
@@ -124,7 +126,7 @@ def _hand_off(daemon: LocalDaemon, cli: Any) -> int | None:
         "from_rig": True,
         "arguments": arguments(cli),
     }
-    resumable = True
+    resumable, refused = True, None
     for _ in range(3):
         current = daemon.current()
         if current is not None and current.status != "exited":
@@ -152,6 +154,7 @@ def _hand_off(daemon: LocalDaemon, cli: Any) -> int | None:
             daemon.launch(body)
         except DaemonRefused as exc:
             if exc.status == 409:  # a run started meanwhile: ask about it
+                refused = str(exc)
                 continue
             if exc.status == 423:  # the rig is reserved remotely: the rig wins, the run happens here
                 print(f"{exc}: running here.", flush=True)
@@ -167,7 +170,15 @@ def _hand_off(daemon: LocalDaemon, cli: Any) -> int | None:
                 flush=True,
             )
             return 1
-    return None
+    return _not_launched(refused)
+
+
+def _not_launched(refused: str | None) -> int | None:
+    """Says why the daemon refused without a run going (it is preparing a version): nothing runs beside that."""
+    if refused is None:
+        return None
+    print(refused, flush=True)
+    return 1
 
 
 def _resume(daemon: LocalDaemon, run: RunInfo) -> int:

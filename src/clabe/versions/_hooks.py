@@ -16,6 +16,9 @@ from .._process import NO_WINDOW, Job, _without_secrets, popen_in_job
 
 logger = logging.getLogger(__name__)
 
+#: git asks nothing: nobody would answer.
+_UNATTENDED = {"GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
+
 #: The colours a program may write to its log.
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
@@ -82,7 +85,7 @@ def capture(args: Sequence[str], *, cwd: Path, timeout: float, text: str | None 
     with Command(
         args,
         cwd=cwd,
-        env=environment(),
+        env=environment() | _UNATTENDED,
         stdin=stdin,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -137,7 +140,7 @@ def script_command(script: Path) -> list[str]:
 
 def environment(source: Mapping[str, str] | None = None) -> dict[str, str]:
     """This process's environment for a command of another checkout: without this Python environment, with long paths
-    and no questions in git."""
+    in git."""
     env = dict(os.environ if source is None else source)
     own = {
         _key(path)
@@ -152,15 +155,13 @@ def environment(source: Mapping[str, str] | None = None) -> dict[str, str]:
         "GIT_CONFIG_COUNT": str(count + 1),
         f"GIT_CONFIG_KEY_{count}": "core.longpaths",
         f"GIT_CONFIG_VALUE_{count}": "true",
-        "GIT_TERMINAL_PROMPT": "0",
-        "GCM_INTERACTIVE": "never",
     }
     return env
 
 
 def _hook_environment() -> dict[str, str]:
     """`environment` without clabe's tokens, for plain UTF-8 output."""
-    return _without_secrets(environment()) | {"NO_COLOR": "1", "PYTHONIOENCODING": "utf-8"}
+    return _without_secrets(environment()) | _UNATTENDED | {"NO_COLOR": "1", "PYTHONIOENCODING": "utf-8"}
 
 
 def _key(path: str | Path) -> str:

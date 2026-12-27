@@ -12,6 +12,9 @@ from .daemon._cli import DaemonCli
 from .hub._cli import HubCli
 from .launcher import Launcher, LauncherCliArgs
 from .repository import GitRepository
+from .versions import VersionError
+from .versions._cli import VersionsCli
+from .versions._switch import SwitchTo, start_version, switch_to, version_arguments
 from .workflow import select_workflow
 
 logger = logging.getLogger(__name__)
@@ -41,11 +44,37 @@ class _RunCli(LauncherCliArgs):
         "and keeps it if this window is lost",
     )
 
-    def _run(self):
-        """Builds the launcher, selects the workflow and runs it."""
+    ref: str | None = Field(
+        default=None,
+        description="Run another version of this repository: a tag or a commit (short or full). It is prepared first "
+        "when it is not ready",
+    )
+
+    def _run(self) -> SwitchTo | None:
+        """Builds the launcher, selects the workflow and runs it; or returns the version to run instead."""
+        if self.ref is not None:
+            version_arguments(sys.argv[1:], self)  # refused before anything is prepared
+            if (switch := switch_to(self.ref)) is not None:
+                return switch
         launcher = Launcher(settings=self)
         workflow = select_workflow(self.experiment_path, name=self.experiment_name)
         launcher.run_experiment(workflow)
+        return None
+
+    def _locked(self) -> SwitchTo | None:
+        """`_run`, under the single-session lock when asked for."""
+        if not self.single_session:
+            return self._run()
+
+        from .launcher._session_lock import SessionAlreadyRunningError, single_session_lock
+
+        try:
+            with single_session_lock():
+                return self._run()
+        except SessionAlreadyRunningError as exc:
+            logger.error(str(exc))
+            print(str(exc), file=sys.stderr)
+            raise SystemExit(1) from exc
 
     def cli_cmd(self):
         """Run the specified experiment (through this machine's daemon, on a rig), optionally under a
@@ -57,20 +86,13 @@ class _RunCli(LauncherCliArgs):
         if code is not None:
             raise SystemExit(code)
         contain_children()  # what the run starts ends with it
-        if not self.single_session:
-            self._run()
-            return
-
-        from .launcher._session_lock import SessionAlreadyRunningError, single_session_lock
-
         try:
-            with single_session_lock():
-                self._run()
-        except SessionAlreadyRunningError as exc:
-            logger.error(str(exc))
-            print(str(exc), file=sys.stderr)
+            switch = self._locked()
+            if switch is not None:  # the version takes the lock itself
+                raise SystemExit(start_version(switch.store, switch.commit, version_arguments(sys.argv[1:], self)))
+        except VersionError as exc:
+            print(exc, file=sys.stderr)
             raise SystemExit(1) from exc
-        return
 
 
 class _ReplayCli(LauncherCliArgs):
@@ -177,6 +199,7 @@ class CliAppSettings(BaseSettings, cli_prog_name="clabe", cli_kebab_case=True):
     daemon: CliSubCommand[DaemonCli]
     hub: CliSubCommand[HubCli]
     mcp: CliSubCommand[McpCli]
+    versions: CliSubCommand[VersionsCli]
 
     def cli_cmd(self):
         """Run the selected subcommand."""
