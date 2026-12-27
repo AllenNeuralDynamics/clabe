@@ -33,8 +33,17 @@ class ProjectConfig(BaseModel):
     config: Path | None = Field(
         default=None, description="This checkout's clabe.yml (git-ignored); local/clabe.yml when unset"
     )
+    prepare: Path | None = Field(
+        default=None, description="The script that makes a checkout runnable; `uv sync` when unset"
+    )
+    verify: Path | None = Field(
+        default=None, description="A script run after ``prepare``; it fails when the checkout does not work"
+    )
+    versions: list[str] | None = Field(
+        default=None, description="The tags offered as versions, as patterns (``2026*``); no version picker when unset"
+    )
 
-    _paths = field_validator("config", mode="before")(_inside)
+    _paths = field_validator("config", "prepare", "verify", mode="before")(_inside)
 
 
 def _table(root: Path) -> dict[str, Any] | None:
