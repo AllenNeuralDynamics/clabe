@@ -16,6 +16,10 @@
                     <span>·</span>
                     <span>@ReportTime.Duration(DateTimeOffset.UtcNow - Run.StartedAt)</span>
                 }
+                @if (Run.Version is { } version)
+                {
+                    <span class="chip plain" title="Not prod">version @version</span>
+                }
                 @if (Run.Origin == "terminal")
                 {
                     <span class="chip plain">from a terminal</span>

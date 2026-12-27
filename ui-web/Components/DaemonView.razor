@@ -53,7 +53,7 @@
                 <h2 id="experiments-title">Experiments</h2>
                 @if (Busy)
                 {
-                    <span class="subtle small">Start is available once the current run ends.</span>
+                    <span class="subtle small">Start is available once @(_info?.Preparing is { } version ? $"{version} is ready" : "the current run ends").</span>
                 }
                 <label class="frontend subtle small" title="What a run started here shows on the rig's screen">
                     Show on the rig
@@ -80,7 +80,8 @@
                 <div class="repos">
                     @foreach (var repository in _repositories)
                     {
-                        <DaemonRepository Repository="repository" Busy="Busy" OnStart="e => Launch(repository.Name, e)" @key="repository.Name" />
+                        <DaemonRepository Repository="repository" Busy="Busy" Task="@(_task?.Repository == repository.Name ? _task : null)"
+                                          OfferRepair="@(_repair == repository.Name)" OnStart="s => Launch(repository.Name, s)" OnTask="TaskStarted" @key="repository.Name" />
                     }
                 </div>
             }
@@ -104,11 +105,14 @@
     private Timer? _timer;
     private bool _openWhenRunning;
     private bool _confirmStop;
+    private VersionTask? _task;
+    private string? _repair; // the repository whose prod this page was opened to repair
 
-    private bool Busy => _run is { Status: "starting" or "running" } || _info?.LeasedBy is not null;
+    private bool Busy => _run is { Status: "starting" or "running" } || _info?.LeasedBy is not null || _info?.Preparing is not null;
 
     protected override async Task OnInitializedAsync()
     {
+        _repair = System.Web.HttpUtility.ParseQueryString(new Uri(Navigation.Uri).Query)["repair"];
         try
         {
             _repositories = await Daemon.RepositoriesAsync();
@@ -129,6 +133,7 @@
         {
             _info = await Daemon.InfoAsync();
             _run = await Daemon.CurrentAsync();
+            _task = await Daemon.VersionTaskAsync();
         }
         catch (HttpRequestException)
         {
@@ -143,11 +148,18 @@
 
     private string _frontend = "none";
 
-    private async Task Launch(string repository, ExperimentInfo experiment)
+    private async Task TaskStarted(VersionTask task)
     {
+        _task = task;
+        await Refresh();
+    }
+
+    private async Task Launch(string repository, (ExperimentInfo Experiment, string? Commit) start)
+    {
+        var (experiment, commit) = start;
         try
         {
-            await Daemon.LaunchAsync(repository, experiment.File, experiment.Name, _frontend);
+            await Daemon.LaunchAsync(repository, experiment.File, experiment.Name, _frontend, commit);
             await Daemon.RememberFrontendAsync(_frontend);
             _openWhenRunning = true;
             await Refresh();

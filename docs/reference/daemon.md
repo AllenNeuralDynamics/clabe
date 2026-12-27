@@ -246,10 +246,14 @@ run to the daemon, which shows it in the same window:
 |---|---|
 | `GET /api/daemon/info` | Idle, busy or leased |
 | `GET /api/daemon/repositories` | The repositories |
-| `GET /api/daemon/repositories/{name}/experiments` | Their experiments |
-| `POST /api/daemon/runs` | Start a run: `{"repository", "file", "experiment", "frontend", "window", "arguments"}` |
+| `GET /api/daemon/repositories/{name}/experiments[?ref=...]` | Their experiments, or those of a [version](../rigs/versions.md) |
+| `GET /api/daemon/repositories/{name}/versions[?refresh=true]` | The versions and their states; `refresh` asks `origin` first |
+| `POST /api/daemon/repositories/{name}/versions` | `{"ref", "action"}`: `prepare` or `reset` a version, or `repair` prod, in the background; `409` during a run or another one, `423` while leased |
+| `GET /api/daemon/versions/task` | The one going on, or the last one |
+| `DELETE /api/daemon/versions/task` | Cancel it |
+| `POST /api/daemon/runs` | Start a run: `{"repository", "file", "experiment", "frontend", "window", "arguments", "ref"}`; `ref` is a version that is ready |
 | `GET /api/daemon/runs/current` | The current run, with the end of its output |
-| `POST /api/daemon/restart[?force=true]` | Restart it; `409` during a session unless `force` |
+| `POST /api/daemon/restart[?force=true]` | Restart it; `409` during a session, or while a version is prepared, unless `force` |
 | `POST /api/daemon/runs/current/stop[?wait=true]` | Stop it (see [Stopping a run](#stopping-a-run)) |
 | `GET /api/daemon/runs/current/terminal` | Where a window on the rig reaches the run's terminal UI (this PC only) |
 | `POST /api/daemon/runs/attached` | A run started from a terminal announces itself |

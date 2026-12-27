@@ -1,16 +1,34 @@
+import contextlib
 import logging
 import os
+import re
 import shutil
+import subprocess
+import threading
 from pathlib import Path
 from typing import Any, Self
 from urllib.parse import urlsplit, urlunsplit
 
-from git import Repo
+from git import GitCommandError, GitCommandNotFound, Repo
 from pydantic import BaseModel, Field
 
 from . import ui
+from ._process import CommandCancelled, _without_secrets, run_command
 
 logger = logging.getLogger(__name__)
+
+__all__ = ["CommandCancelled", "GitRepository", "GitRepositoryMetadata"]
+
+#: git asks nothing: nobody would answer.
+UNATTENDED = {"GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
+
+#: git's housekeeping stays off: it prunes worktrees.
+_GIT = ("git", "-c", "core.longpaths=true", "-c", "gc.auto=0", "-c", "maintenance.auto=false")
+
+#: For ``git for-each-ref``: the type and hash of what a tag is on, then its name.
+_TAG_FORMAT = (
+    "%(if)%(*objecttype)%(then)%(*objecttype) %(*objectname)%(else)%(objecttype) %(objectname)%(end) %(refname:strip=2)"
+)
 
 _HAS_GIT = shutil.which("git") is not None
 
@@ -76,6 +94,12 @@ class GitRepository(Repo):
         uncommitted_changes: Returns a list of uncommitted changes
         init_and_update_submodules: Initializes and updates all submodules recursively
         submodules_sync: Synchronizes submodules
+        list_tags: Lists the tags and their commits, newest first
+        resolve_commit: Finds the commit of a tag or of a commit hash
+        read_file_at: Reads a file as it is at a commit
+        fetch_origin: Gets the tags and branches of origin, within a time limit
+        add_worktree: Checks out a commit, with its submodules, in a folder of its own
+        remove_worktree: Deletes a worktree
         full_reset: Performs a full reset of the repository and submodules
         try_prompt_full_reset: Prompts the user to perform a full reset
     """
@@ -296,6 +320,177 @@ class GitRepository(Repo):
             args.append("--force")
         self.git.submodule(*args)
         return self
+
+    def list_tags(self) -> list[tuple[str, str]]:
+        """
+        Lists the tags and their commits, newest first.
+
+        Returns:
+            list[tuple[str, str]]: The name and full commit of each tag that is on a commit.
+
+        Raises:
+            git.GitCommandError: If the git command fails.
+        """
+        listing = self.git.for_each_ref(
+            "--sort=-version:refname", "--sort=-creatordate", f"--format={_TAG_FORMAT}", "refs/tags"
+        )
+        found = (line.split(" ", 2) for line in listing.splitlines())
+        return [(name, commit) for kind, commit, name in found if kind == "commit"]
+
+    def resolve_commit(self, ref: str) -> str:
+        """
+        Finds the commit of a tag or of a commit hash.
+
+        Args:
+            ref: A tag, or a full or short commit hash
+
+        Returns:
+            str: The full commit hash.
+
+        Raises:
+            ValueError: If it is neither, if several commits match, or if the commit is on no branch of
+                ``origin`` and no tag.
+            git.GitCommandError: If the git command fails.
+        """
+        ref = ref.strip()
+        if commit := dict(self.list_tags()).get(ref):
+            return commit
+        commit = ""
+        if re.fullmatch(r"[0-9a-fA-F]{4,40}", ref):
+            try:
+                commit = self.git.rev_parse("--verify", f"{ref}^{{commit}}")
+            except GitCommandError as exc:
+                if "ambiguous" in exc.stderr:
+                    raise ValueError(f"{ref} matches several commits: give more of it.") from exc
+        # A branch can be named like a hash
+        if not commit or not commit.startswith(ref.lower()):
+            raise ValueError(f"{ref!r} is not a tag or a commit of this repository.")
+        if not self.git.for_each_ref(f"--contains={commit}", "--count=1", "refs/remotes/origin", "refs/tags"):
+            raise ValueError(f"The commit {ref} is on no branch of origin and no tag.")
+        return commit
+
+    def read_file_at(self, commit: str, path: str) -> str | None:
+        """
+        Reads a file as it is at a commit.
+
+        Args:
+            commit: The commit
+            path: The file, relative to the root of the repository
+
+        Returns:
+            str | None: Its text, or None when it is not there.
+        """
+        try:
+            return self.git.show(f"{commit}:{path}")
+        except GitCommandError:
+            return None
+
+    def fetch_origin(self, timeout: float | None = 30.0) -> Self:
+        """
+        Gets the tags (moved ones too) and branches of ``origin``. The checkout does not change.
+
+        Args:
+            timeout: Seconds it may take; None for no limit
+
+        Returns:
+            Self: The current instance for method chaining.
+
+        Raises:
+            git.GitCommandError: If the git command fails (e.g., no network).
+            TimeoutError: If it takes longer than ``timeout``.
+
+        Example:
+            ```python
+            repo = GitRepository("/path/to/repo")
+            newest, commit = repo.fetch_origin().list_tags()[0]
+            ```
+        """
+        refs = ("+refs/heads/*:refs/remotes/origin/*", "+refs/tags/*:refs/tags/*")
+        self._run("fetch", "--quiet", "--no-recurse-submodules", "origin", *refs, timeout=timeout)
+        return self
+
+    def add_worktree(
+        self,
+        path: str | os.PathLike[str],
+        commit: str,
+        *,
+        log: Path | None = None,
+        cancelled: threading.Event | None = None,
+    ) -> "GitRepository":
+        """
+        Checks out a commit, detached and with its submodules, in a folder of its own.
+
+        Args:
+            path: The new folder
+            commit: The commit, or a tag
+            log: A file to add git's output to
+            cancelled: Set it from another thread to stop; what was checked out so far stays
+
+        Returns:
+            GitRepository: The new checkout.
+
+        Raises:
+            git.GitCommandError: If a git command fails.
+            CommandCancelled: If ``cancelled`` was set.
+
+        Example:
+            ```python
+            repo = GitRepository("/path/to/repo")
+            other = repo.add_worktree("/path/to/v1", "v1.0.0")
+            repo.remove_worktree("/path/to/v1")
+            ```
+        """
+        folder = os.path.abspath(path)
+        # --force: git may still know a folder that is gone
+        self._run("worktree", "add", "--force", "--detach", folder, commit, log=log, cancelled=cancelled)
+        worktree = GitRepository(folder)
+        worktree._run("submodule", "update", "--init", "--recursive", log=log, cancelled=cancelled)
+        return worktree
+
+    def remove_worktree(self, path: str | os.PathLike[str]) -> Self:
+        """
+        Deletes a worktree of this repository, with any changes in it.
+
+        Args:
+            path: Its folder, which may be gone already
+
+        Returns:
+            Self: The current instance for method chaining.
+
+        Raises:
+            git.GitCommandError: If it is not a worktree of this repository, or cannot be deleted.
+        """
+        self.git.worktree("remove", "--force", os.path.abspath(path))
+        return self
+
+    def _run(
+        self,
+        *args: str,
+        timeout: float | None = None,
+        log: Path | None = None,
+        cancelled: threading.Event | None = None,
+    ) -> None:
+        """Runs git here with a time limit or a way to cancel; either ends every process it started."""
+        command = [*_GIT, *args]
+        env = _without_secrets(None) | self.git.environment() | UNATTENDED
+        with log.open("ab") if log else contextlib.nullcontext(subprocess.PIPE) as out:
+            if log:
+                out.write(f"> git {' '.join(args)}\n".encode())
+                out.flush()
+            try:
+                done = run_command(
+                    command,
+                    timeout=timeout,
+                    cancelled=cancelled,
+                    cwd=self.working_dir,
+                    env=env,
+                    stdout=out,
+                    stderr=subprocess.STDOUT if log else out,
+                )
+            except FileNotFoundError as exc:
+                raise GitCommandNotFound(command, exc) from exc
+        if done.returncode:
+            raise GitCommandError(command, done.returncode, done.stderr, done.stdout)
 
     def submodules_sync(self) -> Self:
         """

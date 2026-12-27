@@ -1,0 +1,8 @@
+.task { padding: var(--s4); display: flex; flex-direction: column; gap: var(--s3); }
+progress { width: 100%; height: 5px; border: 0; border-radius: 999px; overflow: hidden; appearance: none; background: var(--border); }
+progress::-webkit-progress-bar { background: var(--border); }
+progress::-webkit-progress-value { background: var(--accent); }
+progress::-moz-progress-bar { background: var(--accent); }
+ul { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s1); }
+.now { font-weight: 600; }
+details pre { max-height: 240px; margin: var(--s2) 0 0; }

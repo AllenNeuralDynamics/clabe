@@ -28,6 +28,7 @@ nav = [
   ] },
   { "Rigs" = [
     { "Set up a rig" = "rigs/set-up.md" },
+    { "Versions" = "rigs/versions.md" },
     { "Two PCs" = "rigs/two-pcs.md" },
     { "The hub" = "rigs/hub.md" },
     { "Agents" = "rigs/agents.md" },

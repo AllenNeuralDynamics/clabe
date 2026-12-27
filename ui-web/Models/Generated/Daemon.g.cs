@@ -63,6 +63,7 @@ public sealed record HostInfo(
     [property: JsonPropertyName("ip")] string? Ip = null,
     [property: JsonPropertyName("terminals")] bool Terminals = false,
     [property: JsonPropertyName("leased_by")] string? LeasedBy = null,
+    [property: JsonPropertyName("preparing")] string? Preparing = null,
     [property: JsonPropertyName("reports_waiting")] long ReportsWaiting = 0,
     [property: JsonPropertyName("sessions_waiting")] long SessionsWaiting = 0);
 
@@ -109,7 +110,8 @@ public sealed record LaunchBody(
     [property: JsonPropertyName("frontend")] string Frontend = "none",
     [property: JsonPropertyName("window")] bool Window = true,
     [property: JsonPropertyName("from_rig")] bool FromRig = false,
-    [property: JsonPropertyName("arguments")] List<string>? Arguments = null);
+    [property: JsonPropertyName("arguments")] List<string>? Arguments = null,
+    [property: JsonPropertyName("ref")] string? Ref = null);
 
 /// <summary>The worker taken by a run; requests carrying it (``X-Clabe-Lease``) are served, others refused.</summary>
 public sealed record Lease(
@@ -165,6 +167,7 @@ public sealed record RunInfo(
     [property: JsonPropertyName("status")] string Status,
     [property: JsonPropertyName("started_at")] DateTimeOffset StartedAt,
     [property: JsonPropertyName("pid")] long Pid,
+    [property: JsonPropertyName("version")] string? Version = null,
     [property: JsonPropertyName("origin")] string Origin = "daemon",
     [property: JsonPropertyName("from_rig")] bool FromRig = false,
     [property: JsonPropertyName("terminal")] bool Terminal = false,
@@ -196,6 +199,37 @@ public sealed record ValidationError(
     [property: JsonPropertyName("type")] string Type,
     [property: JsonPropertyName("input")] System.Text.Json.Nodes.JsonNode? Input = null,
     [property: JsonPropertyName("ctx")] System.Text.Json.Nodes.JsonObject? Ctx = null);
+
+/// <summary>What to do with which version.</summary>
+public sealed record VersionBody(
+    [property: JsonPropertyName("ref")] string? Ref = null,
+    [property: JsonPropertyName("action")] string Action = "prepare");
+
+/// <summary>A version of a repository.</summary>
+public sealed record VersionInfo(
+    [property: JsonPropertyName("commit")] string Commit,
+    [property: JsonPropertyName("label")] string Label,
+    [property: JsonPropertyName("state")] string State,
+    [property: JsonPropertyName("tag")] string? Tag = null,
+    [property: JsonPropertyName("error")] string? Error = null);
+
+/// <summary>The versions of a repository.</summary>
+public sealed record VersionListing(
+    [property: JsonPropertyName("enabled")] bool Enabled,
+    [property: JsonPropertyName("versions")] List<VersionInfo>? Versions = null);
+
+/// <summary>A version being prepared, reset or repaired, or the last one that was.</summary>
+public sealed record VersionTask(
+    [property: JsonPropertyName("repository")] string Repository,
+    [property: JsonPropertyName("ref")] string Ref,
+    [property: JsonPropertyName("label")] string Label,
+    [property: JsonPropertyName("action")] string Action,
+    [property: JsonPropertyName("steps")] List<string> Steps,
+    [property: JsonPropertyName("started_at")] DateTimeOffset StartedAt,
+    [property: JsonPropertyName("step")] string? Step = null,
+    [property: JsonPropertyName("status")] string Status = "running",
+    [property: JsonPropertyName("error")] string? Error = null,
+    [property: JsonPropertyName("log_tail")] List<string>? LogTail = null);
 
 /// <summary>A worker, as seen for one of its repositories.</summary>
 public sealed record WorkerInfo(

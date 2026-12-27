@@ -1,5 +1,6 @@
 """The host role: list experiment repositories and run one experiment at a time in its repository's environment."""
 
+import contextlib
 import datetime
 import json
 import logging
@@ -19,9 +20,11 @@ from pydantic import BaseModel, Field, ValidationError
 from .._process import NO_WINDOW, Job, popen_in_job
 from ..server import free_port
 from ..server._server import ANNOUNCE_ENV
+from ..versions import VersionError
 from ..workflow import ExperimentListing
 from . import _terminal
 from ._settings import MAIN_FILE, DaemonSettings, RepositoryConfig
+from ._versions import CheckedOut, Versions, version_of
 
 logger = logging.getLogger(__name__)
 
@@ -80,6 +83,9 @@ class LaunchBody(BaseModel):
     )
     from_rig: bool = Field(default=False, description="Launched at the rig (its desktop icon) rather than remotely")
     arguments: list[str] = Field(default_factory=list, description="More `clabe run` arguments")
+    ref: str | None = Field(
+        default=None, description="The version to run, ready to start: a tag or a commit (prod without one)"
+    )
 
 
 class AttachBody(BaseModel):
@@ -102,6 +108,7 @@ class RunInfo(BaseModel):
     repository: str
     file: str
     experiment: str | None
+    version: str | None = Field(default=None, description="The version it runs, when it is not prod")
     status: Literal["starting", "running", "exited"]
     started_at: datetime.datetime
     pid: int
@@ -142,6 +149,9 @@ class HostInfo(BaseModel):
     status: Literal["idle", "busy", "leased"]
     run: RunInfo | None
     leased_by: str | None = None
+    preparing: str | None = Field(
+        default=None, description="The version being prepared, reset or repaired: nothing can be launched meanwhile"
+    )
     reports_waiting: int = Field(default=0, description="Issue reports on this machine, not collected by the hub yet")
     sessions_waiting: int = Field(
         default=0, description="Archives of ended sessions on this machine, not collected by the hub yet"
@@ -165,8 +175,13 @@ class _Launched:
         terminal: Path | None = None,
         terminal_token: str | None = None,
         started_at: datetime.datetime | None = None,
+        commit: str | None = None,
+        version: str | None = None,
     ) -> None:
         self.body = body
+        self.commit = commit  # the version it was launched in, unless prod
+        self.version = version
+        self.checked_out: CheckedOut | None = None
         self.process = process
         self.pid = process.pid if process is not None else int(pid or 0)
         self.log = log
@@ -238,6 +253,8 @@ class _Launched:
         """The run's state, with the end of its output."""
         alive = self.alive()
         port = self.poll_port()
+        if self.version is None and port is not None:  # another version may have taken over (`clabe run`)
+            self.version = version_of(self.record_dir())
         status = "exited" if not alive else "running" if port is not None else "starting"
         try:
             lines = self.log.read_text(encoding="utf-8", errors="replace").splitlines()[-tail:] if tail else []
@@ -247,6 +264,7 @@ class _Launched:
             repository=self.body.repository,
             file=self.body.file,
             experiment=self.body.experiment,
+            version=self.version,
             status=status,
             started_at=self.started_at,
             pid=self.pid,
@@ -268,6 +286,8 @@ class _Launched:
             "terminal": str(self.terminal) if self.terminal else None,
             "terminal_token": self.terminal_token,
             "started_at": self.started_at.isoformat(),
+            "commit": self.commit,
+            "version": self.version,
         }
 
     @classmethod
@@ -283,6 +303,8 @@ class _Launched:
             terminal=Path(record["terminal"]) if record.get("terminal") else None,
             terminal_token=record.get("terminal_token"),
             started_at=datetime.datetime.fromisoformat(record["started_at"]),
+            commit=record.get("commit"),
+            version=record.get("version"),
         )
 
 
@@ -300,6 +322,7 @@ class _Attached:
     def __init__(self, body: AttachBody) -> None:
         self.body = body
         self.token = body.token
+        self.version = version_of(self.record_dir())
         self.port: int | None = body.port
         self.started_at = datetime.datetime.now(datetime.UTC)
         self.stopped = False
@@ -335,6 +358,7 @@ class _Attached:
             repository=self.body.repository,
             file=self.body.file,
             experiment=self.body.experiment,
+            version=self.version,
             status="running" if self.alive() else "exited",
             started_at=self.started_at,
             pid=self.body.pid,
@@ -431,6 +455,13 @@ class Host:
         self._runs_dir = settings.runs_directory or default_runs_directory()
         self._unarchived: list[_Launched | _Attached] = []  # runs whose session is archived once they end
         self._archive_lock = threading.Lock()
+        self.versions = Versions(
+            self.repository,
+            settings.command,
+            starting=self.archive_ended,
+            refuse=self._refuse_if_taken,
+            lock=self._lock,
+        )
         self._current = self._find_running()
         self._prune_runs()
 
@@ -459,8 +490,18 @@ class Host:
             if index == 0 and launched.alive():
                 logger.info("Found the run of %s (pid %s) again", launched.body.repository, launched.pid)
                 running = launched
+                self._hold_version(launched)
             self._unarchived.append(launched)
         return running
+
+    def _hold_version(self, run: _Launched) -> None:
+        """Keeps the version of a run found again from being deleted."""
+        if run.commit is None:
+            return
+        try:
+            run.checked_out = self.versions.check_out(run.body.repository, run.commit)
+        except (VersionError, HostError) as exc:
+            logger.warning("The version of the run of %s could be deleted: %s", run.body.repository, exc)
 
     def archive_ended(self) -> int:
         """Archives the session of every followed run that has ended (see `clabe.daemon._sessions`); returns how
@@ -498,6 +539,8 @@ class Host:
                         run.archived_marker.touch()
                     except OSError:
                         pass
+                    if run.checked_out is not None:
+                        run.checked_out.release()
             return archived
 
     def archive_forever(self, stop: threading.Event, interval: float = ARCHIVE_INTERVAL) -> None:
@@ -539,11 +582,25 @@ class Host:
         """``clabe <args>`` in ``repository``'s environment (``settings.command``)."""
         return [part.replace("{repository}", str(repository.path)) for part in self.settings.command] + list(args)
 
-    def experiments(self, name: str) -> ExperimentListing:
-        """The experiments a repository offers, listed in its own environment (``clabe list --json``)."""
+    def _refuse_if_taken(self) -> None:
+        """Raises while a run is going or someone has leased this machine."""
+        if self._current is not None and self._current.alive():
+            raise HostError("A run is already going on this machine.", status=409)
+        if (owner := self._leased_by()) is not None:
+            raise HostError(f"This machine is in use by {owner}.", status=423)
+
+    def _refuse_if_preparing(self) -> None:
+        """Raises while a version is being prepared, reset or repaired."""
+        if (task := self.versions.running()) is not None:
+            raise HostError(f"This machine is preparing {task.label} of {task.repository}.", status=409)
+
+    def experiments(self, name: str, ref: str | None = None) -> ExperimentListing:
+        """The experiments a repository (or a version of it that is ready) offers, listed in its own environment
+        (``clabe list --json``)."""
         repository = self.repository(name)
         if not repository.path.is_dir():
             raise HostError(f"{repository.path} does not exist.", status=404)
+        repository = repository.model_copy(update={"path": self.versions.folder(name, ref)})
         command = self._command(repository, "list", MAIN_FILE, "--json")
         try:
             done = subprocess.run(
@@ -564,15 +621,20 @@ class Host:
             raise HostError(f"`{' '.join(command)}` failed: {' / '.join(detail)}", status=502) from exc
 
     def launch(self, body: LaunchBody) -> RunInfo:
-        """Starts ``body``'s experiment; refused while another run is going."""
+        """Starts ``body``'s experiment; refused while another run is going or a version is being prepared."""
         if body.frontend == "tui" and not _terminal.available():
             raise HostError("The terminal UI can only be shown on a Windows rig (with pywinpty).", status=400)
         repository = self.repository(body.repository)
-        with self._lock:
-            if self._current is not None and self._current.alive():
-                raise HostError("A run is already going on this machine.", status=409)
-            if (owner := self._leased_by()) is not None:
-                raise HostError(f"This machine is in use by {owner}.", status=423)
+        commit = self.versions.find(body.repository, body.ref)[1].commit if body.ref else None
+        if commit is not None:
+            self.archive_ended()  # lets go of the version of the last run
+        with self._lock, contextlib.ExitStack() as undo:
+            self._refuse_if_taken()
+            self._refuse_if_preparing()
+            checked_out = self.versions.check_out(body.repository, commit)
+            if checked_out is not None:
+                undo.callback(checked_out.release)
+                repository = repository.model_copy(update={"path": checked_out.folder})
             self._runs_dir.mkdir(parents=True, exist_ok=True)
             stamp = datetime.datetime.now(datetime.UTC).strftime("%Y%m%dT%H%M%SZ")
             log = self._runs_dir / f"{stamp}-{repository.display_name}.log"
@@ -623,8 +685,19 @@ class Host:
                     creationflags=(subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0) | NO_WINDOW,
                 )
             launched = _Launched(
-                body, process, log, announce, token, job=job, terminal=terminal, terminal_token=terminal_token
+                body,
+                process,
+                log,
+                announce,
+                token,
+                job=job,
+                terminal=terminal,
+                terminal_token=terminal_token,
+                commit=checked_out.commit if checked_out else None,
+                version=checked_out.label if checked_out else None,
             )
+            launched.checked_out = checked_out
+            undo.pop_all()
             record = self._runs_dir / f"{stamp}-{repository.display_name}.run.json"
             record.write_text(json.dumps(launched.record()), encoding="utf-8")
             self._current = launched
@@ -646,6 +719,7 @@ class Host:
                 raise HostError("A run is already going on this machine.", status=409)
             if (owner := self._leased_by()) is not None:
                 raise HostError(f"This machine is in use by {owner}.", status=423)
+            self._refuse_if_preparing()
             self._current = _Attached(body)
             if not again:
                 self._unarchived.append(self._current)
@@ -694,6 +768,7 @@ class Host:
         run = current.info(tail=0) if current is not None else None
         busy = run is not None and run.status != "exited"
         owner = self._leased_by()
+        task = self.versions.running()
         status = "busy" if busy else "leased" if owner is not None else "idle"
         return HostInfo(
             hostname=socket.gethostname(),
@@ -703,6 +778,7 @@ class Host:
             status=status,
             run=run,
             leased_by=owner,
+            preparing=task.label if task is not None else None,
         )
 
     def busy(self) -> bool:

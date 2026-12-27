@@ -201,8 +201,10 @@ def probe(port: int, token: str | None, timeout: float = 2.0) -> dict | None:
 
 
 def _refuse_if_busy(port: int, token: str | None, doing: str) -> None:
-    """Raises when the daemon runs an experiment or is leased by another machine's run."""
+    """Raises when the daemon runs an experiment, prepares a version or is leased by another machine's run."""
     info = probe(port, token)
+    if info is not None and info.get("preparing"):
+        raise OSError(f"The daemon prepares {info['preparing']}: {doing} would interrupt it. Wait, or pass --force.")
     if info is not None and info.get("status") in ("busy", "leased"):
         what = "runs an experiment" if info["status"] == "busy" else f"is leased by {info.get('leased_by')}"
         raise OSError(f"The daemon {what}: {doing} would interrupt it. Wait, or pass --force.")

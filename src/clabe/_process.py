@@ -11,13 +11,17 @@ in a second process, which ending the first leaves running. Each command is ther
 """
 
 import asyncio
+import contextlib
 import logging
 import os
+import signal
 import subprocess
 import sys
+import threading
+import time
 import webbrowser
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, Self
 
 logger = logging.getLogger(__name__)
 
@@ -204,6 +208,76 @@ def command_job() -> Job | None:
     except OSError as exc:
         logger.warning("Stopping this command may leave the processes it starts running: %s", exc)
         return None
+
+
+class CommandCancelled(Exception):
+    """A command was ended because its caller cancelled it."""
+
+
+class Command:
+    """A command and every process it starts; leaving the block ends those still going."""
+
+    def __init__(self, args: Sequence[str], **kwargs: Any) -> None:
+        self._job = _closing_job()
+        try:
+            self.process = popen_in_job(
+                self._job,
+                list(args),
+                creationflags=NO_WINDOW,
+                start_new_session=sys.platform != "win32",
+                **({"stdin": subprocess.DEVNULL} | kwargs),
+            )
+        except OSError:
+            if self._job is not None:
+                self._job.close()
+            raise
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        if self._job is not None:
+            self._job.terminate()
+            self._job.close()
+        elif sys.platform != "win32":
+            with contextlib.suppress(OSError):
+                os.killpg(self.process.pid, signal.SIGKILL)
+        if self.process.poll() is None:
+            self.process.kill()
+        self.process.wait()
+
+
+def _closing_job() -> Job | None:
+    """A job that also ends with this process; ``None`` off Windows or when Windows refuses."""
+    if sys.platform != "win32":
+        return None
+    try:
+        return Job(kill_on_close=True)
+    except OSError as exc:
+        logger.warning("Cancelling may leave processes running: %s", exc)
+        return None
+
+
+def run_command(
+    args: Sequence[str], *, timeout: float | None = None, cancelled: threading.Event | None = None, **kwargs: Any
+) -> subprocess.CompletedProcess:
+    """Runs a command to its end (``kwargs`` as in `subprocess.Popen`); nothing it started is left.
+
+    Raises:
+        CommandCancelled: ``cancelled`` was set.
+        TimeoutError: It took longer than ``timeout`` seconds.
+        OSError: It cannot be started.
+    """
+    deadline = None if timeout is None else time.monotonic() + timeout
+    with Command(args, **kwargs) as command:
+        while True:
+            if cancelled is not None and cancelled.is_set():
+                raise CommandCancelled("Cancelled.")
+            if deadline is not None and time.monotonic() >= deadline:
+                raise TimeoutError(f"`{' '.join(args)}` took longer than {timeout:g} s.")
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                out, err = command.process.communicate(timeout=0.1)
+                return subprocess.CompletedProcess(list(args), command.process.returncode, out, err)
 
 
 def start_detached(args: Sequence[str], **kwargs: Any) -> subprocess.Popen:

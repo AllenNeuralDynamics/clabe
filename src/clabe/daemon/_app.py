@@ -20,12 +20,14 @@ from .. import __version__
 from ..reports import REPORT_ID_PATTERN, ReportInfo, count_reports, delete_report, list_reports, report_path
 from ..server._app import STATIC_DIR
 from ..server._proxy import TokenCookies, forward, relative_redirect, token_check
+from ..versions import VersionError
 from ..workflow import ExperimentListing
 from . import _install, _watchdog
 from ._enroll import enrolling
 from ._host import AttachBody, Host, HostError, HostInfo, LaunchBody, RepositoryInfo, RunInfo
 from ._sessions import RUN_ID_PATTERN, ArchiveInfo, count_sessions, delete_session, list_sessions, session_path
 from ._settings import DaemonSettings
+from ._versions import version_errors, version_routes
 from ._worker import Worker, worker_router
 
 logger = logging.getLogger(__name__)
@@ -43,9 +45,9 @@ class TerminalAddress(BaseModel):
 
 
 def _guarded(call):
-    """Calls ``call``, answering a `HostError` with its HTTP status."""
+    """Calls ``call``, answering a `HostError` or a `VersionError` with its HTTP status."""
     try:
-        return call()
+        return version_errors(call)
     except HostError as exc:
         raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
 
@@ -142,12 +144,18 @@ def _restart_routes(api: APIRouter, host: Host) -> None:
         "/restart",
         status_code=202,
         response_model=RestartResult,
-        responses={409: {"description": "A run is going (without force), or the daemon was not started by its task"}},
+        responses={409: {"description": "It is busy (without force), or the daemon was not started by its task"}},
     )
     def restart(background: BackgroundTasks, force: bool = False) -> RestartResult:
         """Restarts the daemon: it answers, ends itself, and its task starts a new one (in a few seconds). Refused
-        while it runs an experiment or is leased by another machine's run, unless ``force`` (the run is stopped)."""
+        while it runs an experiment, prepares a version or is leased by another machine's run, unless ``force`` (the run
+        is stopped, the version cancelled)."""
         status = host.info().status
+        preparing = host.versions.running()
+        if preparing is not None and not force:
+            raise HTTPException(
+                status_code=409, detail=f"The daemon prepares {preparing.label}: restarting would interrupt it."
+            )
         if status in ("busy", "leased") and not force:
             what = "runs an experiment" if status == "busy" else "is leased by another machine's run"
             raise HTTPException(status_code=409, detail=f"The daemon {what}: restarting would interrupt it.")
@@ -156,6 +164,9 @@ def _restart_routes(api: APIRouter, host: Host) -> None:
                 host.stop()
             except HostError:
                 pass  # it ended meanwhile
+        if preparing is not None:
+            with contextlib.suppress(VersionError):  # it ended meanwhile
+                host.versions.cancel(wait=30)
         try:
             _install.restart_later(os.getpid())
         except OSError as exc:
@@ -253,15 +264,18 @@ def create_daemon_app(
         return host.repositories()
 
     @api.get("/repositories/{name}/experiments", response_model=ExperimentListing)
-    def experiments(name: str) -> ExperimentListing:
-        """The experiments of a repository (listed in its own environment; may take a while the first time)."""
-        return _guarded(lambda: host.experiments(name))
+    def experiments(name: str, ref: str | None = None) -> ExperimentListing:
+        """The experiments of a repository, or of its version ``ref`` (listed in its own environment; may take a while
+        the first time)."""
+        return _guarded(lambda: host.experiments(name, ref))
 
     @api.post("/runs", response_model=RunInfo)
     def launch(body: LaunchBody) -> RunInfo:
-        """Starts an experiment; 409 while another one runs. Follow it under /run/."""
+        """Starts an experiment, of a version that is ready with ``ref``; 409 while another one runs or a version is
+        being prepared. Follow it under /run/."""
         return _guarded(lambda: host.launch(body))
 
+    version_routes(api, host.versions, _guarded)
     _attach_routes(api, host)
     _report_routes(api, reports_directory)
     _session_routes(api, sessions_directory)
@@ -302,7 +316,7 @@ def create_daemon(settings: DaemonSettings, *, token: str | None = None) -> Fast
     """The daemon's app with both roles: the host (runs started here) and the worker (jobs for runs elsewhere)."""
     holder: list[Worker] = []
     host = Host(settings, leased_by=lambda: lease.owner if (lease := holder[0].lease()) else None)
-    holder.append(Worker(settings, busy=host.busy))
+    holder.append(Worker(settings, busy=lambda: host.busy() or host.versions.running() is not None))
     return create_daemon_app(host, token=token, worker=holder[0])
 
 

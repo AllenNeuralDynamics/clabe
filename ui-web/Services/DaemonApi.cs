@@ -30,9 +30,11 @@ public sealed class DaemonApi(HttpClient http, RunApi run)
     public async Task<List<RepositoryInfo>> RepositoriesAsync() =>
         (await http.GetFromJsonAsync<List<RepositoryInfo>>("api/daemon/repositories", Json.Options))!;
 
-    public async Task<ExperimentListing> ExperimentsAsync(string repository)
+    /// <summary>The experiments of a repository, or of its version <paramref name="commit"/>.</summary>
+    public async Task<ExperimentListing> ExperimentsAsync(string repository, string? commit = null)
     {
-        var response = await http.GetAsync($"api/daemon/repositories/{Uri.EscapeDataString(repository)}/experiments");
+        var query = commit is null ? "" : $"?ref={commit}";
+        var response = await http.GetAsync($"api/daemon/repositories/{Uri.EscapeDataString(repository)}/experiments{query}");
         await EnsureOk(response);
         return (await response.Content.ReadFromJsonAsync<ExperimentListing>(Json.Options))!;
     }
@@ -40,12 +42,46 @@ public sealed class DaemonApi(HttpClient http, RunApi run)
     public async Task<RunInfo?> CurrentAsync() =>
         await http.GetFromJsonAsync<RunInfo?>("api/daemon/runs/current", Json.Options);
 
-    /// <summary>Starts an experiment; <paramref name="frontend"/> is what it shows on the rig: none, tui or browser.</summary>
-    public async Task LaunchAsync(string repository, string file, string experiment, string frontend = "none")
+    /// <summary>The versions of a repository; null when it has none. <paramref name="refresh"/> asks its origin first.</summary>
+    public async Task<List<VersionInfo>?> VersionsAsync(string repository, bool refresh = false)
+    {
+        try
+        {
+            var url = $"api/daemon/repositories/{Uri.EscapeDataString(repository)}/versions?refresh={(refresh ? "true" : "false")}";
+            var listing = await http.GetFromJsonAsync<VersionListing>(url, Json.Options);
+            return listing is { Enabled: true } ? listing.Versions : null;
+        }
+        catch (HttpRequestException)
+        {
+            return null; // e.g. through a hub, from a daemon without versions
+        }
+    }
+
+    /// <summary>Prepares or resets the version of a tag or commit, or repairs prod, in the background.</summary>
+    public async Task<VersionTask> StartVersionAsync(string repository, string action, string? reference = null)
+    {
+        var body = new JsonObject { ["action"] = action, ["ref"] = reference };
+        var response = await http.PostAsJsonAsync($"api/daemon/repositories/{Uri.EscapeDataString(repository)}/versions", body, Json.Options);
+        await EnsureOk(response);
+        return (await response.Content.ReadFromJsonAsync<VersionTask>(Json.Options))!;
+    }
+
+    /// <summary>The version being prepared, reset or repaired, or the last one that was.</summary>
+    public async Task<VersionTask?> VersionTaskAsync()
+    {
+        var response = await http.GetAsync("api/daemon/versions/task");
+        return response.IsSuccessStatusCode ? await response.Content.ReadFromJsonAsync<VersionTask?>(Json.Options) : null;
+    }
+
+    public async Task CancelVersionTaskAsync() => await EnsureOk(await http.DeleteAsync("api/daemon/versions/task"));
+
+    /// <summary>Starts an experiment, of the version <paramref name="commit"/> or of prod; <paramref name="frontend"/> is
+    /// what it shows on the rig: none, tui or browser.</summary>
+    public async Task LaunchAsync(string repository, string file, string experiment, string frontend = "none", string? commit = null)
     {
         var body = new JsonObject
         {
-            ["repository"] = repository, ["file"] = file, ["experiment"] = experiment, ["frontend"] = frontend,
+            ["repository"] = repository, ["file"] = file, ["experiment"] = experiment, ["frontend"] = frontend, ["ref"] = commit,
         };
         await EnsureOk(await http.PostAsJsonAsync("api/daemon/runs", body, Json.Options));
     }

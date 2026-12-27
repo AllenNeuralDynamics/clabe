@@ -1,0 +1,40 @@
+@* A version being prepared or reset, or prod being repaired: its steps, the end of its output, and Cancel. *@
+
+<div class="task" role="status">
+    <div class="title"><strong>@Doing @Task.Label</strong><span>, step @(Index + 1) of @Task.Steps.Count: @Task.Steps[Index]</span></div>
+    <progress max="@Task.Steps.Count" value="@Index" aria-label="Progress"></progress>
+    <ul class="small">
+        @for (var i = 0; i < Task.Steps.Count; i++)
+        {
+            <li class="@(i < Index ? "muted" : i == Index ? "now" : "subtle")">@(i < Index ? "Done" : i == Index ? "Now" : "Next"): @Task.Steps[i]</li>
+        }
+    </ul>
+    <div class="actions">
+        <button type="button" class="sm" disabled="@_cancelling" @onclick="Cancel">@(_cancelling ? "Cancelling…" : "Cancel")</button>
+        <span class="subtle small">@ReportTime.Duration(DateTimeOffset.UtcNow - Task.StartedAt) so far</span>
+    </div>
+    @if (Task.LogTail is { Count: > 0 } lines)
+    {
+        <details>
+            <summary class="small">Output <span class="subtle">(last @lines.Count lines)</span></summary>
+            <pre class="code">@string.Join("\n", lines)</pre>
+        </details>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public VersionTask Task { get; set; } = default!;
+    [Parameter] public EventCallback OnCancel { get; set; }
+
+    private bool _cancelling;
+
+    private int Index => Math.Max(0, Task.Steps.IndexOf(Task.Step ?? ""));
+
+    private string Doing => Task.Action switch { "repair" => "Repairing prod,", "reset" => "Resetting", _ => "Preparing" };
+
+    private async Task Cancel()
+    {
+        _cancelling = true;
+        await OnCancel.InvokeAsync();
+    }
+}

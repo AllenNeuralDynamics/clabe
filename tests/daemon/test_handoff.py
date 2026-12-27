@@ -78,6 +78,7 @@ def test_the_arguments_its_run_needs_too(tmp_path):
     yml = tmp_path / "clabe.yml"
     forwarded = _handoff.arguments(_cli(debug_mode=True, skip_hardware_validation=True, clabe_yml=yml))
     assert forwarded == ["--debug-mode", "--skip-hardware-validation", f"--clabe-yml={yml.resolve()}"]
+    assert _handoff.arguments(_cli(ref="v1")) == ["--ref=v1"]
     assert _handoff.arguments(_cli()) == []
 
 
@@ -194,6 +195,12 @@ def test_a_run_started_meanwhile_is_asked_about(tmp_path, viewed, monkeypatch):
     monkeypatch.setattr(_handoff, "ask", lambda run, **_: asked.append(run) or "abort")
     assert _handoff._hand_off(daemon, _cli(experiment_path=daemon.root / "main.py")) == 0
     assert len(asked) == 1 and [c[0] for c in daemon.calls] == ["stop", "launch"]
+
+
+def test_a_daemon_preparing_a_version_is_not_run_beside(tmp_path, viewed, capsys):
+    daemon = _Daemon(tmp_path, launch_refusals=[(409, None)] * 3)
+    assert _handoff._hand_off(daemon, _cli(experiment_path=daemon.root / "main.py")) == 1
+    assert viewed == [] and "refused" in capsys.readouterr().out
 
 
 def test_a_rig_reserved_remotely_runs_here(tmp_path, viewed):

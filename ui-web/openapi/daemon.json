@@ -330,6 +330,18 @@
             ],
             "title": "Leased By"
           },
+          "preparing": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The version being prepared, reset or repaired: nothing can be launched meanwhile",
+            "title": "Preparing"
+          },
           "reports_waiting": {
             "default": 0,
             "description": "Issue reports on this machine, not collected by the hub yet",
@@ -642,6 +654,18 @@
             ],
             "title": "Frontend",
             "type": "string"
+          },
+          "ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The version to run, ready to start: a tag or a commit (prod without one)",
+            "title": "Ref"
           },
           "repository": {
             "title": "Repository",
@@ -1026,6 +1050,18 @@
             "description": "It shows the terminal UI, which a window on the rig can show",
             "title": "Terminal",
             "type": "boolean"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The version it runs, when it is not prod",
+            "title": "Version"
           }
         },
         "required": [
@@ -1158,6 +1194,211 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "VersionBody": {
+        "description": "What to do with which version.",
+        "properties": {
+          "action": {
+            "default": "prepare",
+            "enum": [
+              "prepare",
+              "reset",
+              "repair"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A tag or a commit (short or full); not needed to repair prod",
+            "title": "Ref"
+          }
+        },
+        "title": "VersionBody",
+        "type": "object"
+      },
+      "VersionInfo": {
+        "description": "A version of a repository.",
+        "properties": {
+          "commit": {
+            "title": "Commit",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why it is broken",
+            "title": "Error"
+          },
+          "label": {
+            "description": "Its tag, else its short commit",
+            "title": "Label",
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/VersionState",
+            "description": "prod: the repository itself; ready: can be started; new: needs preparing; preparing; broken"
+          },
+          "tag": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tag"
+          }
+        },
+        "required": [
+          "commit",
+          "label",
+          "state"
+        ],
+        "title": "VersionInfo",
+        "type": "object"
+      },
+      "VersionListing": {
+        "description": "The versions of a repository.",
+        "properties": {
+          "enabled": {
+            "description": "The repository is the root of a git repository",
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "versions": {
+            "default": [],
+            "description": "Prod first, then the others, the newest tag first",
+            "items": {
+              "$ref": "#/components/schemas/VersionInfo"
+            },
+            "title": "Versions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "VersionListing",
+        "type": "object"
+      },
+      "VersionState": {
+        "description": "What can be done with a version.",
+        "enum": [
+          "prod",
+          "ready",
+          "new",
+          "preparing",
+          "broken"
+        ],
+        "title": "VersionState",
+        "type": "string"
+      },
+      "VersionTask": {
+        "description": "A version being prepared, reset or repaired, or the last one that was.",
+        "properties": {
+          "action": {
+            "enum": [
+              "prepare",
+              "reset",
+              "repair"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "log_tail": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Log Tail",
+            "type": "array"
+          },
+          "ref": {
+            "description": "The version's commit",
+            "title": "Ref",
+            "type": "string"
+          },
+          "repository": {
+            "title": "Repository",
+            "type": "string"
+          },
+          "started_at": {
+            "format": "date-time",
+            "title": "Started At",
+            "type": "string"
+          },
+          "status": {
+            "default": "running",
+            "enum": [
+              "running",
+              "done",
+              "failed",
+              "cancelled"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The step going on, or the last one",
+            "title": "Step"
+          },
+          "steps": {
+            "description": "Every step, in order",
+            "items": {
+              "type": "string"
+            },
+            "title": "Steps",
+            "type": "array"
+          }
+        },
+        "required": [
+          "repository",
+          "ref",
+          "label",
+          "action",
+          "steps",
+          "started_at"
+        ],
+        "title": "VersionTask",
         "type": "object"
       },
       "WorkerInfo": {
@@ -1371,7 +1612,7 @@
     },
     "/api/daemon/repositories/{name}/experiments": {
       "get": {
-        "description": "The experiments of a repository (listed in its own environment; may take a while the first time).",
+        "description": "The experiments of a repository, or of its version ``ref`` (listed in its own environment; may take a while\nthe first time).",
         "operationId": "experiments_api_daemon_repositories__name__experiments_get",
         "parameters": [
           {
@@ -1381,6 +1622,22 @@
             "schema": {
               "title": "Name",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "ref",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Ref"
             }
           }
         ],
@@ -1409,9 +1666,113 @@
         "summary": "Experiments"
       }
     },
+    "/api/daemon/repositories/{name}/versions": {
+      "get": {
+        "description": "The tags of a repository and the other versions on this machine; ``refresh`` asks its origin first.",
+        "operationId": "listing_api_daemon_repositories__name__versions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "refresh",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Refresh",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionListing"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Listing"
+      },
+      "post": {
+        "description": "Prepares or resets a version, or repairs prod, in the background: one at a time, while no run goes on and\nnobody has leased the machine. Follow it at ``/versions/task``.",
+        "operationId": "start_api_daemon_repositories__name__versions_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VersionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionTask"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No such version"
+          },
+          "409": {
+            "description": "The machine is busy"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start"
+      }
+    },
     "/api/daemon/restart": {
       "post": {
-        "description": "Restarts the daemon: it answers, ends itself, and its task starts a new one (in a few seconds). Refused\nwhile it runs an experiment or is leased by another machine's run, unless ``force`` (the run is stopped).",
+        "description": "Restarts the daemon: it answers, ends itself, and its task starts a new one (in a few seconds). Refused\nwhile it runs an experiment, prepares a version or is leased by another machine's run, unless ``force`` (the run\nis stopped, the version cancelled).",
         "operationId": "restart_api_daemon_restart_post",
         "parameters": [
           {
@@ -1437,7 +1798,7 @@
             "description": "Successful Response"
           },
           "409": {
-            "description": "A run is going (without force), or the daemon was not started by its task"
+            "description": "It is busy (without force), or the daemon was not started by its task"
           },
           "422": {
             "content": {
@@ -1455,7 +1816,7 @@
     },
     "/api/daemon/runs": {
       "post": {
-        "description": "Starts an experiment; 409 while another one runs. Follow it under /run/.",
+        "description": "Starts an experiment, of a version that is ready with ``ref``; 409 while another one runs or a version is\nbeing prepared. Follow it under /run/.",
         "operationId": "launch_api_daemon_runs_post",
         "requestBody": {
           "content": {
@@ -1754,6 +2115,53 @@
           }
         },
         "summary": "Session"
+      }
+    },
+    "/api/daemon/versions/task": {
+      "delete": {
+        "description": "Cancels it: all it started ends, and a version being prepared is deleted.",
+        "operationId": "cancel_api_daemon_versions_task_delete",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionTask"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "description": "There is none"
+          }
+        },
+        "summary": "Cancel"
+      },
+      "get": {
+        "description": "The version being prepared, reset or repaired, or the last one that was.",
+        "operationId": "task_api_daemon_versions_task_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/VersionTask"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Task Api Daemon Versions Task Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Task"
       }
     },
     "/api/worker/files": {

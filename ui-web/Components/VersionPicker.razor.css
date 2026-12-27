@@ -1,0 +1,11 @@
+.version-picker { position: relative; display: flex; align-items: center; gap: var(--s2); flex: 0 0 auto; }
+.current { max-width: 320px; }
+.current strong { font-weight: 650; min-width: 0; }
+.current .chip { height: 18px; }
+.hammer { color: var(--text-2); }
+.shade { position: fixed; inset: 0; z-index: 45; }
+.popover { top: calc(100% + 4px); right: 0; width: max-content; max-width: min(460px, 90vw); }
+.versions .menu-item { justify-content: space-between; }
+.versions { max-height: 320px; overflow: auto; }
+.own { display: flex; gap: var(--s2); padding: var(--s2); margin-top: var(--s1); border-top: 1px solid var(--border); }
+.own input { height: 28px; font-size: var(--text-sm); }

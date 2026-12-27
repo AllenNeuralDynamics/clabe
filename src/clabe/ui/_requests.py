@@ -21,6 +21,7 @@ from pydantic import (
     create_model,
 )
 
+from ._messages import MessageLevel
 from ._validation import first_error, resolve_field_default, resolve_field_type, validate_path
 
 logger = logging.getLogger(__name__)
@@ -145,6 +146,22 @@ class Choice:
         return self.label if self.label is not None else self.value
 
 
+@dataclasses.dataclass(frozen=True)
+class Action:
+    """
+    A key that answers a `PickRequest` besides its options; the terminal clients show it and answer with it.
+
+    Attributes:
+        key: The key: a letter, or ``"escape"``.
+        label: What it does.
+        option: In an answer, the value of the option that was highlighted.
+    """
+
+    key: str
+    label: str
+    option: str | None = None
+
+
 @dataclasses.dataclass
 class PickRequest(Request):
     """
@@ -162,6 +179,8 @@ class PickRequest(Request):
         none_label: Label for the "none" option when ``allow_none`` is set.
         field: Logical field name used in the persisted transcript.
         help: Optional supplementary help text.
+        actions: Keys that answer it besides the options, at a terminal only.
+        note: A line shown above it and its level, at a terminal only.
     """
 
     label: str
@@ -171,6 +190,8 @@ class PickRequest(Request):
     none_label: str = "None"
     field: str | None = None
     help: str | None = None
+    actions: Sequence[Action] = ()
+    note: tuple[str, MessageLevel] | None = None
 
     prompt_kind: ClassVar[str] = "pick"
 
@@ -180,7 +201,7 @@ class PickRequest(Request):
 
     def _spec_fields(self) -> dict[str, Any]:
         """The fields to describe, with options as ``{value, label}`` pairs."""
-        spec = super()._spec_fields()
+        spec = {name: value for name, value in super()._spec_fields().items() if name not in ("actions", "note")}
         spec["options"] = [{"value": c.value, "label": c.display} for c in self.choices()]
         return spec
 
@@ -190,7 +211,9 @@ class PickRequest(Request):
         return {"enum": values + [None] if self.allow_none else values}
 
     def validate_answer(self, value: Any) -> Any:
-        """Accepts one of the option values, or ``None`` when the request allows it."""
+        """Accepts one of the option values, one of the actions, or ``None`` when the request allows it."""
+        if isinstance(value, Action) and dataclasses.replace(value, option=None) in self.actions:
+            return value
         if value is None:
             if self.allow_none:
                 return None

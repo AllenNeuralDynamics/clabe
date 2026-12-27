@@ -33,8 +33,11 @@ class ProjectConfig(BaseModel):
     config: Path | None = Field(
         default=None, description="This checkout's clabe.yml (git-ignored); local/clabe.yml when unset"
     )
+    setup: Path | None = Field(
+        default=None, description="The script that makes a checkout runnable; `uv sync` when unset"
+    )
 
-    _paths = field_validator("config", mode="before")(_inside)
+    _paths = field_validator("config", "setup", mode="before")(_inside)
 
 
 def _table(root: Path) -> dict[str, Any] | None:
@@ -43,12 +46,20 @@ def _table(root: Path) -> dict[str, Any] | None:
     if not path.is_file():
         return None
     try:
-        document = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+        return _parse(path.read_text(encoding="utf-8"), str(path))
+    except (OSError, UnicodeDecodeError) as exc:
         raise ProjectError(f"Cannot read {path}: {exc}") from exc
+
+
+def _parse(text: str, source: str) -> dict[str, Any] | None:
+    """The ``[tool.clabe]`` table in the ``pyproject.toml`` text of ``source``, if there is one."""
+    try:
+        document = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        raise ProjectError(f"Cannot read {source}: {exc}") from exc
     table = document.get("tool", {}).get("clabe")
     if table is not None and not isinstance(table, dict):
-        raise ProjectError(f"tool.clabe in {path} must be a table.")
+        raise ProjectError(f"tool.clabe in {source} must be a table.")
     return table
 
 
@@ -58,14 +69,24 @@ def read_project(root: Path) -> ProjectConfig:
     Raises:
         ProjectError: The file cannot be read, or a value cannot be used.
     """
-    table = _table(root) or {}
+    return _validated(_table(root), str(root / "pyproject.toml"))
+
+
+def parse_project(text: str, source: str) -> ProjectConfig:
+    """`read_project`, from the text of a ``pyproject.toml``; ``source`` names it in errors."""
+    return _validated(_parse(text, source), source)
+
+
+def _validated(table: dict[str, Any] | None, source: str) -> ProjectConfig:
+    """The table of ``source`` as a `ProjectConfig`."""
+    table = table or {}
     if unknown := sorted(set(table) - set(ProjectConfig.model_fields)):
-        logger.warning("Unknown tool.clabe keys in %s: %s", root / "pyproject.toml", ", ".join(unknown))
+        logger.warning("Unknown tool.clabe keys in %s: %s", source, ", ".join(unknown))
     try:
         return ProjectConfig.model_validate(table)
     except ValidationError as exc:
         problems = "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())
-        raise ProjectError(f"[tool.clabe] in {root / 'pyproject.toml'}: {problems}") from exc
+        raise ProjectError(f"[tool.clabe] in {source}: {problems}") from exc
 
 
 def find_root(start: Path | None = None) -> Path | None:

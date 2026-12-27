@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import dataclasses
 import datetime
 import logging
 import os
@@ -7,7 +8,7 @@ import platform as _platform
 import queue
 import re
 import threading
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Sequence
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -21,6 +22,7 @@ from .. import __version__
 from ._messages import MessageLevel
 from ._requests import (
     AcknowledgeRequest,
+    Action,
     AutoCompleteRequest,
     ConfirmRequest,
     FormRequest,
@@ -119,10 +121,25 @@ Screen { layout: vertical; }
 #clabe-processes { height: auto; min-height: 3; max-height: 8; border: round $warning; padding: 0 1; display: none; }
 #clabe-prompt { height: auto; padding: 0 1; border: round $success; }
 #clabe-prompt Label { margin: 0; height: 1; }
+#clabe-prompt .clabe-note { width: 100%; height: auto; }
 #clabe-prompt Input { border: none; height: 1; padding: 0; }
 #clabe-prompt OptionList { max-height: 10; border: none; padding: 0; }
 #clabe-logs { height: 1fr; border: round $primary; padding: 0 1; }
 """
+
+
+class _PickList(OptionList):
+    """A pick's options; the keys of its actions are in the footer while it has the focus."""
+
+    def __init__(self, *labels: str, actions: Sequence[Action], id: str) -> None:
+        super().__init__(*labels, id=id, markup=False)
+        self._actions = {action.key: action for action in actions}
+        for action in actions:
+            self._bindings.bind(action.key, f"answer({action.key!r})", action.label)
+
+    async def action_answer(self, key: str) -> None:
+        """Answers the pick with an action."""
+        await self.app.answer_action(self._actions[key])
 
 
 class _ActivityRow(Static):
@@ -331,11 +348,28 @@ class _LauncherApp(App):
         self._pick_retry = bool(request.field and request.field.endswith(".failed")) and "retry" in self._pick_values
         # Options 1-9 are picked with their number key.
         labels = [f"{index}. {label}" if index <= 9 else label for index, label in enumerate(labels, start=1)]
-        await self._mount(Label(request.label), OptionList(*labels, id="clabe-options"))
+        note = (
+            [Label(Text(request.note[0], style=_RICH_STYLES[request.note[1]]), classes="clabe-note")]
+            if request.note
+            else []
+        )
+        await self._mount(
+            *note,
+            Label(request.label, markup=False),
+            _PickList(*labels, actions=request.actions, id="clabe-options"),
+        )
         option_list = self.query_one("#clabe-options", OptionList)
         if request.default is not None and request.default in self._pick_values:
             option_list.highlighted = self._pick_values.index(request.default)
         option_list.focus()
+
+    async def answer_action(self, action: Action) -> None:
+        """Answers the open pick with ``action`` and the option it has highlighted."""
+        if self._kind != "pick":
+            return
+        index = self.query_one("#clabe-options", OptionList).highlighted
+        value = self._pick_values[index] if index is not None else None
+        await self._finish(dataclasses.replace(action, option=value if isinstance(value, str) else None))
 
     async def ask_path(self, request: PathRequest, reply: "queue.Queue") -> None:
         """Push the file-browser modal(s); deliver the chosen Path (or None) via reply.
@@ -818,9 +852,17 @@ class TextualClient:
 
     def _echo_answer(self, request: Request, value: object) -> None:
         """Append an answered prompt as a timestamped line in the Session pane."""
-        if value is None or value == "" or request.prompt_kind in ("acknowledge", "markdown", "media"):
+        if (
+            value is None
+            or value == ""
+            or isinstance(value, Action)
+            or request.prompt_kind in ("acknowledge", "markdown", "media")
+        ):
             return
         key = getattr(request, "field", None) or getattr(request, "label", None) or request.prompt_kind
+        if isinstance(request, PickRequest):
+            shown = {choice.value: choice.display for choice in request.choices()}
+            value = " ".join(shown.get(str(value), str(value)).split())
         self._ensure()
         line = Text(f"[{_local_time()}] ", style="dim")
         line.append("› ", style="dim")
@@ -847,7 +889,7 @@ class TextualClient:
         app.call_from_thread(app.ask_autocomplete, request, reply)
         return _unwrap(reply.get()) or ""
 
-    def _ask_pick(self, request: PickRequest) -> str | None:
+    def _ask_pick(self, request: PickRequest) -> str | Action | None:
         """Request a pick prompt and block until answered."""
         app = self._ensure()
         reply: queue.Queue = queue.Queue()

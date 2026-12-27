@@ -10,12 +10,14 @@ from rich.console import Console
 
 from clabe.ui import (
     AcknowledgeRequest,
+    Action,
     AutoCompleteRequest,
     ClientSession,
     ConfirmRequest,
     ConsoleClient,
     FieldRequest,
     FormRequest,
+    MessageLevel,
     NumberRequest,
     PathRequest,
     PickRequest,
@@ -65,6 +67,15 @@ class TestConsoleClient:
         _answers(monkeypatch, "1", "0")
         assert session.ask(PickRequest(label="Choose", options=["item1", "item2"], allow_none=False)) == "item1"
         assert session.ask(PickRequest(label="Choose", options=["item1", "item2"], allow_none=True)) is None
+
+    def test_pick_takes_the_key_of_an_action(self, client, session, monkeypatch):
+        _answers(monkeypatch, "v")
+        request = PickRequest(
+            label="Choose", options=["a"], actions=[Action("v", "Version")], note=("Version 1", MessageLevel.INFO)
+        )
+        assert session.ask(request) == Action("v", "Version")
+        shown = client._console.file.getvalue()
+        assert "Version 1" in shown and "v Version" in shown
 
     def test_number_is_typed_text_coerced_by_validation(self, client, session, monkeypatch):
         _answers(monkeypatch, "2.5", "abc", "3", "")
@@ -192,6 +203,13 @@ class TestConsoleInteractive:
         monkeypatch.setattr(_keys, "read_key", _keys_returning(_keys.ENTER))
         request = PickRequest(label="Choose", options=["item1", "item2"], default="item2", allow_none=False)
         assert terminal_client.ask(request) == "item2"
+
+    @pytest.mark.parametrize("key", ["r", "R", _keys.ESCAPE])
+    def test_pick_action_answers_with_the_highlighted_option(self, terminal_client, monkeypatch, key):
+        monkeypatch.setattr(_keys, "read_key", _keys_returning(_keys.DOWN, "x", key))
+        actions = [Action("r", "Reset"), Action("escape", "Back")]
+        answer = terminal_client.ask(PickRequest(label="Choose", options=["a", "b"], allow_none=False, actions=actions))
+        assert (answer.key, answer.option) == (key.lower(), "b")
 
     def test_pick_none_row(self, terminal_client, monkeypatch):
         monkeypatch.setattr(_keys, "read_key", _keys_returning(_keys.ENTER))
