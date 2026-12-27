@@ -32,7 +32,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from .._project import ProjectConfig, ProjectError, parse_project, read_project
 from ..launcher._session_lock import SessionAlreadyRunningError, single_session_lock
-from ..settings import EnvSettings
+from ..settings import DEFAULT_CONFIG, EnvSettings
 from ..workflow import ExperimentListing
 from . import _files, _git
 from ._hooks import VersionCancelled, VersionError, check, run, said, script_command
@@ -43,8 +43,6 @@ logger = logging.getLogger(__name__)
 #: How clabe is called in a checkout's own environment.
 COMMAND = ("uv", "run", "--directory", "{repository}", "clabe")
 MAIN_FILE = "main.py"
-#: The settings file of a checkout that declares none.
-DEFAULT_CONFIG = Path("local/clabe.yml")
 #: The first clabe that lists experiments and serves a run as versions need.
 MINIMUM_CLABE = (0, 18)
 #: Seconds for which what `origin` said last is current.
@@ -530,7 +528,7 @@ class VersionStore:
         The copy goes when prod's file does. A version that declares no ``config`` keeps a file it has already.
         """
         checkout, declared = self._checkout(commit), self._declared(commit).config
-        target = declared or DEFAULT_CONFIG
+        target = declared or Path(DEFAULT_CONFIG)
         record = read_record(self._folder(commit))
         copied = record is not None and record.config == target
         if declared is None and (checkout / target).exists() and not copied:
