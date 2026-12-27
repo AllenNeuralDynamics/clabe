@@ -24,11 +24,11 @@ Fields merge across sources, the first one wins:
 
 ```mermaid
 flowchart LR
-  kw["keyword arguments"] --> cli["--clabe-yml file<br/><small>or $CLABE_YML</small>"] --> local["config of [tool.clabe]<br/><small>this checkout</small>"] --> rig["%PROGRAMDATA%/clabe.yml<br/><small>this rig</small>"] --> env["CLABE_&lt;SECTION&gt;_&lt;FIELD&gt;"]
+  kw["keyword arguments"] --> cli["--clabe-yml file<br/><small>or $CLABE_YML</small>"] --> local["./local/clabe.yml<br/><small>this checkout</small>"] --> rig["%PROGRAMDATA%/clabe.yml<br/><small>this rig</small>"] --> env["CLABE_&lt;SECTION&gt;_&lt;FIELD&gt;"]
 ```
 
-- Commit no `clabe.yml`: rig settings go in `%PROGRAMDATA%`, per-checkout ones in the git-ignored file
-  [`pyproject.toml`](#pyprojecttoml) declares.
+- Commit no `clabe.yml`: rig settings go in `%PROGRAMDATA%`, per-checkout ones in `local/`, or in the
+  git-ignored file [`pyproject.toml`](#pyprojecttoml) declares.
 - Settings are read when a settings object is built.
 - From code: [`set_clabe_yml`][clabe.settings.set_clabe_yml] installs a document (e.g. fetched from a config server)
   before anything reads it; [`override_clabe_yml`][clabe.settings.override_clabe_yml] replaces it inside a `with`
@@ -43,16 +43,17 @@ What is the same on every rig goes in the experiment repository's `pyproject.tom
 
 ```toml
 [tool.clabe]
-config = "local/clabe.yml"
+config = "settings/rig.yml"
 ```
 
 | Key | Default | Meaning |
 |---|---|---|
-| `config` | none | This checkout's `clabe.yml` |
+| `config` | `local/clabe.yml` | This checkout's `clabe.yml` |
 
 - Paths are relative to the repository's root and stay inside it.
-- The root is the nearest folder, from the working directory upwards, whose `pyproject.toml` has a `[tool.clabe]` table.
-- A declared file that does not exist is skipped with a warning.
+- The root is the nearest folder, from the working directory upwards, whose `pyproject.toml` has a `[tool.clabe]` table;
+  without one, the working directory.
+- A declared file that does not exist is skipped with a warning; the default is optional.
 
 ## Stores
 

@@ -30,7 +30,9 @@ class ProjectConfig(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
 
-    config: Path | None = Field(default=None, description="This checkout's clabe.yml (git-ignored); none when unset")
+    config: Path | None = Field(
+        default=None, description="This checkout's clabe.yml (git-ignored); local/clabe.yml when unset"
+    )
 
     _paths = field_validator("config", mode="before")(_inside)
 

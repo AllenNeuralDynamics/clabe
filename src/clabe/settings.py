@@ -18,6 +18,9 @@ logger = logging.getLogger(__name__)
 #: Where the launcher keeps temporary files, relative to the working directory.
 TMP_DIR = ".cache"
 
+#: This checkout's clabe.yml when ``[tool.clabe]`` declares none, relative to the repository's root.
+DEFAULT_CONFIG = "local/clabe.yml"
+
 # Sentinel set by `override_clabe_yml(None)` to disable the in-memory document inside a block
 _NO_CONFIG: t.Mapping[str, t.Any] = {}
 
@@ -32,20 +35,18 @@ def config_files() -> list[Path]:
     The clabe.yml files settings are read from, highest priority first; they may not exist.
 
     Returns:
-        The file declared as ``config`` in the repository's ``[tool.clabe]``, if any, then ``%PROGRAMDATA%/clabe.yml``.
+        This checkout's file, then ``%PROGRAMDATA%/clabe.yml``. The first is the ``config`` of the repository's
+        ``[tool.clabe]``, else ``local/clabe.yml`` (in the working directory when no ``[tool.clabe]`` is found).
 
     Raises:
         ProjectError: The repository's ``[tool.clabe]`` cannot be used.
     """
-    files = [Path(os.environ.get("PROGRAMDATA", "C:/ProgramData")) / "clabe.yml"]
     root = find_root()
     declared = read_project(root).config if root else None
-    if root and declared:
-        path = root / declared
-        if not path.is_file():
-            logger.warning("The clabe.yml that %s declares does not exist: %s", root / "pyproject.toml", path)
-        files.insert(0, path)
-    return files
+    local = (root or Path.cwd()) / (declared or DEFAULT_CONFIG)
+    if root and declared and not local.is_file():
+        logger.warning("The clabe.yml that %s declares does not exist: %s", root / "pyproject.toml", local)
+    return [local, Path(os.environ.get("PROGRAMDATA", "C:/ProgramData")) / "clabe.yml"]
 
 
 def set_clabe_yml(config: t.Mapping[str, t.Any] | None) -> None:

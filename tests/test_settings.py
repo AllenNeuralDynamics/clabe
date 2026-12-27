@@ -89,16 +89,33 @@ def test_the_declared_file_is_found_from_a_subfolder(_isolated_config, monkeypat
 
 
 @pytest.mark.parametrize("pyproject", [None, '[project]\nname = "x"\n', "[tool.clabe]\n"])
-def test_only_a_declared_file_is_read(_isolated_config, pyproject):
+def test_local_clabe_yml_is_read_when_none_is_declared(_isolated_config, caplog, pyproject):
     _, shared = _isolated_config
     Path("pyproject.toml").unlink()
     if pyproject is not None:
         Path("pyproject.toml").write_text(pyproject)
-    Path("local").mkdir()
-    for path in ("clabe.yml", "local/clabe.yml"):
-        Path(path).write_text("my_service:\n  port: 3333\n")
-    assert config_files() == [shared]
+    caplog.set_level(logging.WARNING, logger="clabe.settings")
     assert _MySettings().port == 8080
+    assert not caplog.records  # only a declared file has to exist
+    Path("local").mkdir()
+    Path("local/clabe.yml").write_text("my_service:\n  port: 3333\n")
+    assert config_files() == [Path.cwd() / "local" / "clabe.yml", shared]
+    assert _MySettings().port == 3333
+
+
+def test_a_declared_file_replaces_local_clabe_yml(_isolated_config):
+    Path("local").mkdir()
+    Path("local/clabe.yml").write_text("my_service:\n  port: 3333\n")
+    assert _MySettings().port == 8080
+
+
+def test_local_clabe_yml_is_found_from_a_subfolder(monkeypatch):
+    _declare(Path.cwd())
+    Path("local").mkdir()
+    Path("local/clabe.yml").write_text("my_service:\n  port: 3333\n")
+    Path("src").mkdir()
+    monkeypatch.chdir("src")
+    assert _MySettings().port == 3333
 
 
 @pytest.mark.parametrize("value", ["C:/rig.yml", "/rig.yml", "../x.yml"])
