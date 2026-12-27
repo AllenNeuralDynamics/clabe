@@ -108,12 +108,18 @@ def run(args: Sequence[str], *, cwd: Path, log: Path, cancelled: threading.Event
     with log.open("ab") as sink, output.open("wb") if output else contextlib.nullcontext(sink) as out:
         sink.write(f"> {' '.join(map(str, args))}\n".encode())
         sink.flush()
-        with Command(args, cwd=cwd, env=_without_secrets(environment()), stdout=out, stderr=sink) as command:
+        with Command(args, cwd=cwd, env=_hook_environment(), stdout=out, stderr=sink) as command:
             while True:
                 if cancelled.is_set():
                     raise VersionCancelled("Cancelled.")
                 with contextlib.suppress(subprocess.TimeoutExpired):
                     return command.process.wait(0.1)
+
+
+def check(what: str, args: Sequence[str], *, cwd: Path, log: Path, cancelled: threading.Event) -> None:
+    """`run`, with an error naming ``what`` and the end of the log when the command fails."""
+    if code := run(args, cwd=cwd, log=log, cancelled=cancelled):
+        raise VersionError(f"{what} failed (exit code {code}): {' / '.join(tail(log, 5))}")
 
 
 def script_command(script: Path) -> list[str]:
@@ -150,6 +156,11 @@ def environment(source: Mapping[str, str] | None = None) -> dict[str, str]:
         "GCM_INTERACTIVE": "never",
     }
     return env
+
+
+def _hook_environment() -> dict[str, str]:
+    """`environment` without clabe's tokens, for plain UTF-8 output."""
+    return _without_secrets(environment()) | {"NO_COLOR": "1", "PYTHONIOENCODING": "utf-8"}
 
 
 def _key(path: str | Path) -> str:

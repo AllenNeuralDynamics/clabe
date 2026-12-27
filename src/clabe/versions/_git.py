@@ -6,7 +6,7 @@ import re
 import threading
 from pathlib import Path
 
-from ._hooks import VersionError, capture, run
+from ._hooks import VersionError, capture, check
 
 #: Seconds `fetch` may take.
 FETCH_TIMEOUT = 30.0
@@ -127,8 +127,7 @@ def add_worktree(repository: Path, checkout: Path, commit: str, log: Path, cance
         (checkout, ("submodule", "update", "--init", "--recursive")),
     )
     for folder, args in steps:
-        if code := run([*_GIT, *args], cwd=folder, log=log, cancelled=cancelled):
-            raise VersionError(f"git {args[0]} failed (exit code {code})")
+        check(f"git {args[0]}", [*_GIT, *args], cwd=folder, log=log, cancelled=cancelled)
 
 
 def forget_worktree(repository: Path, checkout: Path) -> None:
