@@ -27,13 +27,15 @@ from enum import StrEnum
 from pathlib import Path
 from typing import ClassVar, Literal, NamedTuple
 
+from git import GitCommandError
 from pydantic import BaseModel, Field, ValidationError
 
 from .._project import ProjectConfig, ProjectError, parse_project, read_project
 from ..launcher._session_lock import SessionAlreadyRunningError, single_session_lock
 from ..settings import DEFAULT_CONFIG, EnvSettings
 from ..workflow import ExperimentListing
-from . import _files, _git
+from . import _files
+from ._git import add_worktree, fetch, git_errors, open_repository, toplevel
 from ._hooks import VersionCancelled, VersionError, check, run, said, script_command
 from ._releases import cached_names, label, release_names
 
@@ -139,6 +141,7 @@ class VersionStore:
         self, repository: Path, *, settings: VersionsSettings | None = None, command: Sequence[str] = COMMAND
     ) -> None:
         self.repository = Path(repository).resolve()
+        self._git = open_repository(self.repository)
         self.settings = settings or VersionsSettings()
         self._clabe = tuple(command)
         digest = hashlib.sha256(os.path.normcase(self.repository).encode()).hexdigest()[:8]
@@ -156,13 +159,14 @@ class VersionStore:
 
     def refresh(self) -> None:
         """Asks ``origin`` for its tags, branches and release names; without a network, nothing changes."""
-        _git.fetch(self.repository)
+        fetch(self.repository)
         release_names(self.repository, self._names)
         self._fetched_at = time.monotonic()
 
     def head(self) -> str:
         """Prod's commit."""
-        return _git.head(self.repository)
+        with git_errors():
+            return self._git.git.rev_parse("--verify", "HEAD")
 
     def find(self, ref: str) -> VersionInfo:
         """The version of a tag or a commit (short or full), asking ``origin`` unless it was asked just now or
@@ -174,11 +178,11 @@ class VersionStore:
         commit = None
         if re.fullmatch(r"[0-9a-fA-F]{7,40}", ref.strip()) and not self._is_tag(ref):
             with contextlib.suppress(VersionError):
-                commit = _git.resolve(self.repository, ref)
+                commit = self._resolve(ref)
         if commit is None:
             if self._fetched_at is None or time.monotonic() - self._fetched_at > FETCH_AGE:
                 self.refresh()
-            commit = _git.resolve(self.repository, ref)
+            commit = self._resolve(ref)
         info = self.info(commit)
         if self._is_tag(ref):
             release = cached_names(self._names).get(ref.strip())
@@ -201,13 +205,23 @@ class VersionStore:
         """The log of the last time a version (or prod, by its commit) was prepared."""
         return self._root / "prod.log" if commit == self.head() else self._folder(commit) / "prepare.log"
 
+    def _tags(self) -> list[tuple[str, str]]:
+        """The tags and their commits, newest first."""
+        with git_errors():
+            return self._git.list_tags()
+
+    def _resolve(self, ref: str) -> str:
+        """The full commit of a tag or of a commit (short or full)."""
+        with git_errors():
+            return self._git.resolve_commit(ref)
+
     def _is_tag(self, ref: str) -> bool:
         """Whether ``ref`` is the name of a tag."""
-        return any(tag == ref.strip() for tag, _ in _git.tags(self.repository))
+        return any(tag == ref.strip() for tag, _ in self._tags())
 
     def _labels(self) -> dict[str, tuple[str, str | None]]:
         """The tag and release name of each tagged commit: a tag with a release first."""
-        return self._best(_git.tags(self.repository))
+        return self._best(self._tags())
 
     def _best(self, tags: list[tuple[str, str]]) -> dict[str, tuple[str, str | None]]:
         """`_labels`, from ``tags``."""
@@ -443,7 +457,7 @@ class VersionStore:
         checkout = self._checkout(commit)
 
         def check_out() -> None:
-            _git.add_worktree(self.repository, checkout, commit, log, cancelled)
+            add_worktree(self.repository, checkout, commit, log, cancelled)
             self._write(commit, "preparing", config=self._copy_config(commit))
 
         return [
@@ -472,7 +486,7 @@ class VersionStore:
     def _declared(self, commit: str) -> ProjectConfig:
         """A version's ``[tool.clabe]``, with prod's ``prepare`` when it does not declare one."""
         try:
-            text = _git.show(self.repository, commit, "pyproject.toml") or ""
+            text = self._git.read_file_at(commit, "pyproject.toml") or ""
             own = parse_project(text, f"pyproject.toml of {commit[:7]}")
         except ProjectError as exc:
             raise VersionError(str(exc)) from exc
@@ -480,7 +494,7 @@ class VersionStore:
 
     def _check_clabe(self, commit: str) -> None:
         """Refuses a version whose ``uv.lock`` has a clabe that cannot be started by this one."""
-        text = _git.show(self.repository, commit, "uv.lock")
+        text = self._git.read_file_at(commit, "uv.lock")
         try:
             packages = tomllib.loads(text or "").get("package", [])
         except tomllib.TOMLDecodeError as exc:
@@ -523,7 +537,9 @@ class VersionStore:
             if copied:
                 (checkout / target).unlink(missing_ok=True)
             return None
-        if not _git.ignored(checkout, target):
+        with git_errors():
+            ignored = open_repository(checkout).ignored(target)
+        if not ignored:
             raise VersionError(f"{target.as_posix()} is not git-ignored in {self._label(commit)}: settings go there.")
         (checkout / target).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, checkout / target)
@@ -537,8 +553,8 @@ class VersionStore:
         if not folder.exists():
             return
         away = _files.move_away(folder)
-        with contextlib.suppress(VersionError):
-            _git.forget_worktree(self.repository, folder / self.repository.name)
+        with contextlib.suppress(GitCommandError):  # git does not know it
+            self._git.git.worktree("remove", "--force", str(folder / self.repository.name))
         self._discard(away)
 
     def _discard(self, away: Path) -> None:
@@ -564,13 +580,13 @@ class VersionStore:
 
     def tagged(self) -> bool:
         """Whether the repository has tags."""
-        return bool(_git.tags(self.repository))
+        return bool(self._tags())
 
     def list(self, *, refresh: bool = False) -> list[VersionInfo]:
         """Prod, the repository's tags (newest first), then the other versions on this machine."""
         if refresh:
             self.refresh()
-        tags, head = _git.tags(self.repository), self.head()
+        tags, head = self._tags(), self.head()
         names = self._best(tags)
         kept = [record.commit for folder in self._folders() if (record := read_record(folder)) is not None]
         return [
@@ -607,6 +623,6 @@ def version_at(checkout: Path) -> _Record | None:
 
 def open_store(folder: Path) -> tuple[VersionStore, str | None]:
     """The versions of the repository ``folder`` is in, and the commit of the version it is in, unless it is prod."""
-    root = _git.toplevel(folder)
+    root = toplevel(folder)
     record = version_at(root)
     return VersionStore(record.repository if record else root), record.commit if record else None

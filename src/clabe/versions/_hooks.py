@@ -75,18 +75,16 @@ def _job() -> Job | None:
         return None
 
 
-def capture(args: Sequence[str], *, cwd: Path, timeout: float, text: str | None = None) -> tuple[int, str, str]:
-    """Runs a short command, ``text`` its input; its exit code, output and errors.
+def capture(args: Sequence[str], *, cwd: Path, timeout: float) -> tuple[int, str, str]:
+    """Runs a short command; its exit code, output and errors.
 
     Raises:
         VersionError: It cannot be started, or takes longer than ``timeout`` seconds.
     """
-    stdin = subprocess.DEVNULL if text is None else subprocess.PIPE
     with Command(
         args,
         cwd=cwd,
         env=environment() | _UNATTENDED,
-        stdin=stdin,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
@@ -94,7 +92,7 @@ def capture(args: Sequence[str], *, cwd: Path, timeout: float, text: str | None 
         errors="replace",
     ) as command:
         try:
-            out, err = command.process.communicate(text, timeout=timeout)
+            out, err = command.process.communicate(timeout=timeout)
         except subprocess.TimeoutExpired as exc:
             raise VersionError(f"`{' '.join(args)}` took longer than {timeout:g} s.") from exc
         return command.process.returncode, out, err

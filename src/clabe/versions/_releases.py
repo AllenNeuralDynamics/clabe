@@ -7,7 +7,7 @@ from pathlib import Path
 
 import httpx
 
-from ._git import _git
+from ._git import open_repository
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +35,8 @@ def cached_names(cache: Path) -> dict[str, str]:
 def release_names(repository: Path, cache: Path) -> dict[str, str]:
     """The names of the releases of ``repository``'s GitHub origin, by tag; the last ones kept in ``cache`` when
     GitHub does not answer, none for another origin."""
-    match = _GITHUB.match((_git(repository, "config", "--get", "remote.origin.url") or "").strip())
+    origin = next((remote.url for remote in open_repository(repository).remotes if remote.name == "origin"), "")
+    match = _GITHUB.match(origin.strip())
     if match is None:
         return {}
     try:

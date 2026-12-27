@@ -1,117 +1,58 @@
-"""The git calls behind versions. Nothing here changes the checkout of the repository itself."""
+"""`GitRepository` for versions: its errors as `VersionError`, and the git commands that need a time limit or can be
+cancelled."""
 
-import os
-import re
+import contextlib
 import threading
+from collections.abc import Generator
 from pathlib import Path
 
+from git import GitCommandError, GitError
+
+from ..repository import GitRepository
 from ._hooks import VersionError, capture, check
 
 #: Seconds `fetch` may take.
 FETCH_TIMEOUT = 30.0
-_TIMEOUT = 60.0
 
 #: git's housekeeping stays off: it prunes worktrees.
 _GIT = ("git", "-c", "gc.auto=0", "-c", "maintenance.auto=false")
 
-_PEELED = "%(if)%(*objecttype)%(then)%(*objecttype) %(*objectname)%(else)%(objecttype) %(objectname)%(end)"
+
+@contextlib.contextmanager
+def git_errors() -> Generator[None, None, None]:
+    """Raises what `GitRepository` raises in the block as `VersionError`."""
+    try:
+        yield
+    except GitCommandError as exc:
+        raise VersionError(f"git failed: {exc.stderr.strip() or exc}") from exc
+    except (GitError, ValueError) as exc:
+        raise VersionError(str(exc)) from exc
 
 
-def _git(folder: Path, *args: str, timeout: float = _TIMEOUT, text: str | None = None) -> str | None:
-    """git's output in ``folder``; ``None`` when it fails."""
-    code, out, _ = capture([*_GIT, *args], cwd=folder, timeout=timeout, text=text)
-    return out if code == 0 else None
+def open_repository(folder: Path) -> GitRepository:
+    """The checkout ``folder`` is in."""
+    try:
+        repository = GitRepository(folder, search_parent_directories=True)
+    except (GitError, OSError) as exc:
+        raise VersionError(f"{folder} is not in a git repository.") from exc
+    if repository.working_tree_dir is None:
+        raise VersionError(f"{folder} is in a git repository without a checkout.")
+    return repository
+
+
+def toplevel(folder: Path) -> Path:
+    """The root of the checkout ``folder`` is in."""
+    return Path(open_repository(folder).working_tree_dir)
 
 
 def fetch(repository: Path) -> bool:
     """Gets the tags (moved ones too) and branches of ``origin``; whether it could."""
     refs = ("+refs/heads/*:refs/remotes/origin/*", "+refs/tags/*:refs/tags/*")
+    command = [*_GIT, "fetch", "--quiet", "--no-recurse-submodules", "origin", *refs]
     try:
-        done = _git(repository, "fetch", "--quiet", "--no-recurse-submodules", "origin", *refs, timeout=FETCH_TIMEOUT)
+        return capture(command, cwd=repository, timeout=FETCH_TIMEOUT)[0] == 0
     except VersionError:
         return False
-    return done is not None
-
-
-def head(repository: Path) -> str:
-    """The commit ``repository`` is on."""
-    commit = _git(repository, "rev-parse", "--verify", "--quiet", "HEAD")
-    if not commit:
-        raise VersionError(f"{repository} is not a git repository with a commit.")
-    return commit.strip()
-
-
-def tags(repository: Path) -> list[tuple[str, str]]:
-    """The tags and their commits, newest first."""
-    listing = _git(
-        repository,
-        "for-each-ref",
-        "--sort=-version:refname",
-        "--sort=-creatordate",
-        f"--format={_PEELED} %(refname:strip=2)",
-        "refs/tags",
-    )
-    found = (line.split(" ", 2) for line in (listing or "").splitlines())
-    return [(name, commit) for kind, commit, name in found if kind == "commit"]
-
-
-def resolve(repository: Path, ref: str) -> str:
-    """The full commit of a tag or of a commit (short or full).
-
-    Raises:
-        VersionError: It is neither, several commits match, or ``origin`` does not have the commit.
-    """
-    ref = ref.strip()
-    if not ref or ref.startswith("-"):
-        raise VersionError(f"{ref!r} is not a tag or a commit.")
-    if _git(repository, "show-ref", "--verify", "--quiet", f"refs/tags/{ref}") is not None:
-        commit = _git(repository, "rev-parse", "--verify", "--quiet", f"refs/tags/{ref}^{{commit}}")
-        if commit is None:
-            raise VersionError(f"The tag {ref} is not on a commit.")
-        return commit.strip()
-    commits = _commits(repository, ref)
-    if len(commits) > 1:
-        raise VersionError(f"{ref} matches several commits: give more of it.")
-    if not commits:
-        raise VersionError(f"{ref} is not a tag or a commit of this repository.")
-    if not _git(
-        repository, "for-each-ref", f"--contains={commits[0]}", "--count=1", "refs/remotes/origin", "refs/tags"
-    ):
-        raise VersionError(f"The commit {ref} is on no branch of origin and no tag.")
-    return commits[0]
-
-
-def _commits(repository: Path, prefix: str) -> list[str]:
-    """The commits whose hash starts with ``prefix``."""
-    if not re.fullmatch(r"[0-9a-fA-F]{4,40}", prefix):
-        return []
-    objects = _git(repository, "rev-parse", f"--disambiguate={prefix.lower()}")
-    kinds = _git(repository, "cat-file", "--batch-check=%(objecttype) %(objectname)", text=objects) if objects else None
-    return [line.split()[1] for line in (kinds or "").splitlines() if line.startswith("commit ")]
-
-
-def show(repository: Path, commit: str, path: str) -> str | None:
-    """A file's text at ``commit``; ``None`` when it is not there."""
-    return _git(repository, "show", f"{commit}:{path}")
-
-
-def ignored(checkout: Path, path: Path) -> bool:
-    """Whether git ignores ``path`` in ``checkout`` (it does not ignore a tracked file)."""
-    return _git(checkout, "check-ignore", "--quiet", str(path)) is not None
-
-
-def toplevel(folder: Path) -> Path:
-    """The root of the checkout ``folder`` is in."""
-    root = _git(folder, "rev-parse", "--show-toplevel")
-    if not root:
-        raise VersionError(f"{folder} is not in a git repository.")
-    return Path(root.strip())
-
-
-def worktrees(repository: Path) -> list[Path]:
-    """The checkouts git knows of."""
-    listing = _git(repository, "worktree", "list", "--porcelain") or ""
-    return [Path(line.removeprefix("worktree ")) for line in listing.splitlines() if line.startswith("worktree ")]
 
 
 def add_worktree(repository: Path, checkout: Path, commit: str, log: Path, cancelled: threading.Event) -> None:
@@ -123,10 +64,3 @@ def add_worktree(repository: Path, checkout: Path, commit: str, log: Path, cance
     )
     for folder, args in steps:
         check(f"git {args[0]}", [*_GIT, *args], cwd=folder, log=log, cancelled=cancelled)
-
-
-def forget_worktree(repository: Path, checkout: Path) -> None:
-    """Makes git forget the worktree at ``checkout`` (deleting it, if it is still there), if it knows it."""
-    known = {os.path.normcase(path) for path in worktrees(repository)}
-    if os.path.normcase(checkout) in known:
-        _git(repository, "worktree", "remove", "--force", str(checkout))

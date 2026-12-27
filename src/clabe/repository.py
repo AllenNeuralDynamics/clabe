@@ -1,16 +1,22 @@
 import logging
 import os
+import re
 import shutil
 from pathlib import Path
 from typing import Any, Self
 from urllib.parse import urlsplit, urlunsplit
 
-from git import Repo
+from git import GitCommandError, Repo
 from pydantic import BaseModel, Field
 
 from . import ui
 
 logger = logging.getLogger(__name__)
+
+#: For ``git for-each-ref``: the type and hash of what a tag is on, then its name.
+_TAG_FORMAT = (
+    "%(if)%(*objecttype)%(then)%(*objecttype) %(*objectname)%(else)%(objecttype) %(objectname)%(end) %(refname:strip=2)"
+)
 
 _HAS_GIT = shutil.which("git") is not None
 
@@ -76,6 +82,9 @@ class GitRepository(Repo):
         uncommitted_changes: Returns a list of uncommitted changes
         init_and_update_submodules: Initializes and updates all submodules recursively
         submodules_sync: Synchronizes submodules
+        list_tags: Lists the tags and their commits, newest first
+        resolve_commit: Finds the commit of a tag or of a commit hash
+        read_file_at: Reads a file as it is at a commit
         full_reset: Performs a full reset of the repository and submodules
         try_prompt_full_reset: Prompts the user to perform a full reset
     """
@@ -296,6 +305,70 @@ class GitRepository(Repo):
             args.append("--force")
         self.git.submodule(*args)
         return self
+
+    def list_tags(self) -> list[tuple[str, str]]:
+        """
+        Lists the tags and their commits, newest first.
+
+        Returns:
+            list[tuple[str, str]]: The name and full commit of each tag that is on a commit.
+
+        Raises:
+            git.GitCommandError: If the git command fails.
+        """
+        listing = self.git.for_each_ref(
+            "--sort=-version:refname", "--sort=-creatordate", f"--format={_TAG_FORMAT}", "refs/tags"
+        )
+        found = (line.split(" ", 2) for line in listing.splitlines())
+        return [(name, commit) for kind, commit, name in found if kind == "commit"]
+
+    def resolve_commit(self, ref: str) -> str:
+        """
+        Finds the commit of a tag or of a commit hash.
+
+        Args:
+            ref: A tag, or a full or short commit hash
+
+        Returns:
+            str: The full commit hash.
+
+        Raises:
+            ValueError: If it is neither, if several commits match, or if the commit is on no branch of
+                ``origin`` and no tag.
+            git.GitCommandError: If the git command fails.
+        """
+        ref = ref.strip()
+        if commit := dict(self.list_tags()).get(ref):
+            return commit
+        commit = ""
+        if re.fullmatch(r"[0-9a-fA-F]{4,40}", ref):
+            try:
+                commit = self.git.rev_parse("--verify", f"{ref}^{{commit}}")
+            except GitCommandError as exc:
+                if "ambiguous" in exc.stderr:
+                    raise ValueError(f"{ref} matches several commits: give more of it.") from exc
+        # A branch can be named like a hash
+        if not commit or not commit.startswith(ref.lower()):
+            raise ValueError(f"{ref!r} is not a tag or a commit of this repository.")
+        if not self.git.for_each_ref(f"--contains={commit}", "--count=1", "refs/remotes/origin", "refs/tags"):
+            raise ValueError(f"The commit {ref} is on no branch of origin and no tag.")
+        return commit
+
+    def read_file_at(self, commit: str, path: str) -> str | None:
+        """
+        Reads a file as it is at a commit.
+
+        Args:
+            commit: The commit
+            path: The file, relative to the root of the repository
+
+        Returns:
+            str | None: Its text, or None when it is not there.
+        """
+        try:
+            return self.git.show(f"{commit}:{path}")
+        except GitCommandError:
+            return None
 
     def submodules_sync(self) -> Self:
         """

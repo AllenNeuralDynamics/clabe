@@ -6,8 +6,9 @@ import subprocess
 import httpx
 import pytest
 
+from clabe.repository import GitRepository
 from clabe.versions import _git, _releases
-from clabe.versions._git import VersionError, fetch, resolve, tags
+from clabe.versions._git import fetch
 from clabe.versions._releases import label, release_names
 
 from .conftest import commit, git
@@ -32,19 +33,19 @@ class TestResolve:
         git(repository, "tag", "light")
         git(repository, "tag", "-a", "annotated", "-m", "x")
         for ref in ("light", "annotated", sha, sha.upper(), sha[:7], f"  {sha[:7]} "):
-            assert resolve(repository, ref) == sha
+            assert GitRepository(repository).resolve_commit(ref) == sha
 
     @pytest.mark.parametrize("ref", ["", "  ", "-h", "--all", "nope", "deadbee", "light~0", "light^{}", "HEAD", "a b"])
     def test_anything_else_is_refused(self, repository, ref):
         git(repository, "tag", "light")
-        with pytest.raises(VersionError):
-            resolve(repository, ref)
+        with pytest.raises(ValueError):
+            GitRepository(repository).resolve_commit(ref)
 
     def test_a_branch_is_refused(self, repository):
         git(repository, "branch", "abcdef1")
         for ref in ("main", "origin/main", "abcdef1"):
-            with pytest.raises(VersionError, match="tag or a commit"):
-                resolve(repository, ref)
+            with pytest.raises(ValueError, match="tag or a commit"):
+                GitRepository(repository).resolve_commit(ref)
 
     def test_a_short_commit_that_several_share_is_refused(self, repository):
         entries = "".join(
@@ -54,16 +55,16 @@ class TestResolve:
         git(repository, "push", "-q", "origin", "many")
         commits = sorted(git(repository, "rev-list", "many").split())
         first, second = next(pair for pair in itertools.pairwise(commits) if pair[0][:4] == pair[1][:4])
-        with pytest.raises(VersionError, match="several commits"):
-            resolve(repository, first[:4])
-        assert resolve(repository, second) == second
+        with pytest.raises(ValueError, match="several commits"):
+            GitRepository(repository).resolve_commit(first[:4])
+        assert GitRepository(repository).resolve_commit(second) == second
 
     def test_a_commit_that_origin_does_not_have_is_refused(self, repository):
         sha = commit(repository, {"a.txt": "2"})
-        with pytest.raises(VersionError, match="origin"):
-            resolve(repository, sha)
+        with pytest.raises(ValueError, match="origin"):
+            GitRepository(repository).resolve_commit(sha)
         git(repository, "tag", "kept")
-        assert resolve(repository, sha) == sha
+        assert GitRepository(repository).resolve_commit(sha) == sha
 
 
 class TestTags:
@@ -73,7 +74,7 @@ class TestTags:
             monkeypatch.setenv("GIT_COMMITTER_DATE", f"2026-12-0{n + 1}T00:00:00Z")
             shas.append(commit(repository, {"a.txt": name}))
             git(repository, "tag", *(["-a", "-m", "x"] if n % 2 else []), name)
-        assert tags(repository) == [
+        assert GitRepository(repository).list_tags() == [
             ("other", shas[3]),
             ("20261202.1", shas[2]),
             ("20261203.1", shas[1]),
@@ -90,8 +91,10 @@ class TestTags:
         git(other, "tag", "fresh")
         git(other, "push", "-q", "-f", "origin", "moving", "fresh", "HEAD:refs/heads/side")
         assert fetch(repository)
-        assert dict(tags(repository)) == {"moving": moved, "fresh": moved}
-        assert resolve(repository, "moving") == moved == git(repository, "rev-parse", "origin/side")
+        assert dict(GitRepository(repository).list_tags()) == {"moving": moved, "fresh": moved}
+        assert (
+            GitRepository(repository).resolve_commit("moving") == moved == git(repository, "rev-parse", "origin/side")
+        )
 
     def test_fetch_says_when_it_cannot(self, repository):
         git(repository, "remote", "set-url", "origin", str(repository / "missing"))
