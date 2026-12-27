@@ -25,8 +25,6 @@ def here(rig, monkeypatch):
     """The rig, with prod as the working directory, its clabe the default one, and a session lock of its own."""
     monkeypatch.chdir(rig.repository)
     monkeypatch.setitem(_store.VersionStore.__init__.__kwdefaults__, "command", rig.command)
-    monkeypatch.setattr(_session_lock, "SESSION_LOCK_PATH", rig.tmp / "session.lock")
-    monkeypatch.setattr(_session_lock.single_session_lock.__wrapped__, "__defaults__", (rig.tmp / "session.lock",))
     monkeypatch.setattr("clabe._process.contain_children", lambda: None)
     monkeypatch.setenv("RAN", str(rig.tmp / "ran.json"))
     monkeypatch.setenv("CLABE_SERVER_ANNOUNCE", str(rig.tmp / "announce.json"))
@@ -301,6 +299,7 @@ def test_a_version_takes_over_the_window_of_a_run_the_daemon_hosts(rig, window, 
     port = _until(run.poll_port)
     assert port and run.info().status == "running"
     assert RunClient(f"http://127.0.0.1:{port}", token=run.token).state().workflow == "old-alpha"
+    assert run.info().version == "v1"
     assert run.record_dir().is_relative_to(rig.store().path(sha))
     pids = [run.pid, *map(int, (rig.tmp / "pids.txt").read_text().split())]
     assert all(map(pid_alive, pids))

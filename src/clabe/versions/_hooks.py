@@ -160,8 +160,9 @@ def environment(source: Mapping[str, str] | None = None) -> dict[str, str]:
 
 
 def _hook_environment() -> dict[str, str]:
-    """`environment` without clabe's tokens, for plain UTF-8 output."""
-    return _without_secrets(environment()) | _UNATTENDED | {"NO_COLOR": "1", "PYTHONIOENCODING": "utf-8"}
+    """`environment` without clabe's tokens, for plain UTF-8 output, written at once."""
+    plain = {"NO_COLOR": "1", "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}
+    return _without_secrets(environment()) | _UNATTENDED | plain
 
 
 def _key(path: str | Path) -> str:

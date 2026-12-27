@@ -122,7 +122,9 @@ class Worker:
             if current is not None and current.lease_id != request.lease_id:
                 raise HTTPException(status_code=423, detail=f"In use by {current.owner}.")
             if current is None and self._busy():
-                raise HTTPException(status_code=409, detail="This machine is running an experiment of its own.")
+                raise HTTPException(
+                    status_code=409, detail="This machine is running an experiment, or preparing a version, of its own."
+                )
             kept = self._expired
             if current is None and kept is not None and kept.run_id is not None and kept.run_id != request.run_id:
                 until = kept.expires_at + datetime.timedelta(seconds=self.settings.lease_grace)

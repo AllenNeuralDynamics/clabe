@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from clabe.launcher._session_lock import single_session_lock
 from clabe.versions import VersionInfo, VersionsSettings, VersionStore, _hooks
 
 
@@ -41,6 +42,7 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "appdata"))
     monkeypatch.setenv("CLABE_VERSIONS_DIRECTORY", str(tmp_path / "versions"))
+    monkeypatch.setattr(single_session_lock.__wrapped__, "__defaults__", (tmp_path / "session.lock",))
 
     def offline(*_args, **_kwargs):
         raise AssertionError("a test went online")
@@ -64,7 +66,7 @@ def repository(tmp_path) -> Path:
 
 
 _CLABE = """
-import json, os, sys
+import json, os, sys, time
 from pathlib import Path
 
 checkout, args = Path(sys.argv[1]), sys.argv[2:]
@@ -79,6 +81,8 @@ else:
     out = {"args": args, "cwd": os.getcwd(), "env": dict(os.environ)}
     Path(os.environ["RAN"]).write_text(json.dumps(out))
     print("the version ran", flush=True)
+    while (checkout / "hold.txt").is_file():
+        time.sleep(0.05)
     sys.exit(int((checkout / "exit.txt").read_text()) if (checkout / "exit.txt").is_file() else 0)
 """
 """Stands in for clabe in a checkout's environment: ``main.py`` holds the names of its experiments."""

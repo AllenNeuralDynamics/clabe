@@ -294,7 +294,7 @@ class VersionStore:
 
         Raises:
             VersionCancelled: ``cancelled`` was set.
-            VersionError: It failed, or this Python is the one to repair.
+            VersionError: It failed, a session is running, or this Python is the one to repair.
         """
         for own in (sys.prefix, sys.executable):
             if Path(own).absolute().is_relative_to(self.repository) or Path(own).resolve().is_relative_to(
@@ -302,7 +302,7 @@ class VersionStore:
             ):
                 raise VersionError(f"This clabe runs from {self.repository}, which it cannot repair: use another one.")
         log = self.log(self.head())
-        with self._lock("prod", "Prod is being repaired already."):
+        with self._lock("prod", "Prod is being repaired already."), _no_session():
             log.unlink(missing_ok=True)
             for step in self._setup(self.repository, self.project(), log, cancelled):
                 self._do(step, report, cancelled)
@@ -590,6 +590,17 @@ class VersionStore:
         return [
             self._info(c, *names.get(c, (None, None)), prod=c == head) for c in dict.fromkeys([head, *offered, *kept])
         ]
+
+
+@contextlib.contextmanager
+def _no_session() -> Generator[None, None, None]:
+    """Keeps `clabe run --single-session` from starting during the block."""
+    with contextlib.ExitStack() as stack:
+        try:
+            stack.enter_context(single_session_lock())
+        except SessionAlreadyRunningError as exc:
+            raise VersionError("A clabe session is running on this machine: end it first.") from exc
+        yield
 
 
 def _linked(checkout: Path) -> bool:

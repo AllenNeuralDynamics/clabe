@@ -83,15 +83,9 @@ class _RepairCli(_VersionsCommand):
 
     def cli_cmd(self):
         """Repair it, unless a session is running."""
-        from ..launcher._session_lock import SessionAlreadyRunningError, single_session_lock
-
         with _one_line_errors():
             store = self.store()
-            try:
-                with single_session_lock():
-                    follow(store.repair, print_step)
-            except SessionAlreadyRunningError as exc:
-                raise VersionError("A clabe session is running on this machine: end it first.") from exc
+            follow(store.repair, print_step)
         print(f"{store.repository} is repaired.")
 
 
