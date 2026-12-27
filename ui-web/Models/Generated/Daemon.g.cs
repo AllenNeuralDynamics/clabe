@@ -32,6 +32,12 @@ public sealed record AttachBody(
     [property: JsonPropertyName("experiment")] string? Experiment = null,
     [property: JsonPropertyName("record_dir")] string? RecordDir = null);
 
+/// <summary>A commit a run needs a checkout of on the worker.</summary>
+public sealed record CheckoutRequest(
+    [property: JsonPropertyName("commit")] string Commit,
+    [property: JsonPropertyName("repository")] string? Repository = null,
+    [property: JsonPropertyName("run_id")] string? RunId = null);
+
 /// <summary>A workflow offered by an experiment file, as listed by `list_experiments`.</summary>
 public sealed record ExperimentInfo(
     [property: JsonPropertyName("file")] string File,

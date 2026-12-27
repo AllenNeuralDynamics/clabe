@@ -40,6 +40,22 @@ class Share(BaseModel):
     path: str = Field(description="The shared folder, as that machine sees it, e.g. a data folder on its D: drive")
 
 
+class CheckoutRequest(BaseModel):
+    """A commit a run needs a checkout of on the worker."""
+
+    commit: str = Field(pattern=r"^[0-9a-f]{40}$", description="The full commit")
+    repository: str | None = Field(default=None, description="The repository; defaults to the first configured one")
+    run_id: str | None = Field(default=None, description="The run it is for")
+
+
+class Checkout(BaseModel):
+    """A checkout on the worker, ready to run commands in."""
+
+    path: str = Field(description="Its root")
+    python_executable: str = Field(description="Its environment's Python interpreter")
+    prod: bool = Field(description="Whether it is the repository itself, not a version of it")
+
+
 class JobSubmission(BaseModel):
     """A command to run on the worker."""
 

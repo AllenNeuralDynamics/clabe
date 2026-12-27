@@ -33,9 +33,25 @@ environment.
 wf.step(steps.remote(lambda ephys_rig: ephys_rig.computer_name))  # outputs `remote`, or None when it is this PC
 ```
 
-The step reaches B's daemon (starting its task if needed) and checks B's checkout matches this one: same origin,
-commit and submodules, nothing uncommitted (`allow_dirty=True` relaxes it). In code:
-`RemoteRepository.from_computer_name("rig-b")`, then `ensure_running()` and `verify()`.
+The step reaches B's daemon (starting its task if needed), then makes B run the commit this PC runs. In code:
+
+```python
+remote = RemoteRepository.from_computer_name("rig-b")
+remote.ensure_running()
+await remote.verify_async()  # or remote.verify()
+```
+
+- **B's checkout is on the commit**: it is used. It must have nothing uncommitted (`allow_dirty=True` relaxes it).
+- **It is on another one**: B prepares that commit as a version, in a folder of its own with B's own settings file, and
+  this run uses it. The checkout itself is not changed.
+- Then origin, commit and submodules are compared; any difference stops the run.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `checkout` | `True` | `False` only compares |
+| `timeout` | `600` | Seconds it may take in all; what still runs on B is stopped |
+
+The commit must be pushed. Verify before running anything else on B. The first time a commit is used on B takes longest.
 
 ## 3. Run an app on PC B
 
@@ -96,5 +112,7 @@ manifest covers both. Every source must be reachable by the watchdog's account. 
 | `423 In use by …` | Another run holds the lease; it frees when that run ends |
 | `404 No repository named …` | Clone it under `C:/git` on B, or list it in `DAEMON_CLABE_REPOSITORIES` |
 | `ensure_running()` times out | Daemon not installed on B, its user not logged on, or remote scheduling blocked |
-| `verify()` lists commits | Update B's checkout and `uv sync` |
+| `cannot run commit …` | The message says why: often a commit that is not pushed, or `setup` failing on B |
+| `was not ready within 600 seconds` | Give `verify` a longer `timeout` |
+| `verify()` lists commits | Update clabe's daemon on B, or drop `checkout=False` |
 | A path fails on PC A | Use `session_directory_unc` |

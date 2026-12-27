@@ -42,6 +42,8 @@ network. The last 3 used are kept.
 
 A version needs clabe 0.18 or later in its `uv.lock`.
 
+A run that uses [a second PC](two-pcs.md#2-connect-to-pc-b) can put it on the same version.
+
 ## Settings of a version
 
 A version gets a copy of prod's `clabe.yml` at every start:

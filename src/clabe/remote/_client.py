@@ -15,6 +15,7 @@ from ..apps._base import CommandResult
 from ..settings import ServiceSettings
 from ._models import (
     LEASE_HEADER,
+    CheckoutRequest,
     FileInfo,
     JobList,
     JobOutput,
@@ -188,6 +189,15 @@ class WorkerClient:
         submitted = JobResult.model_validate_json(self._request("POST", "/jobs", json=body.model_dump()).content)
         logger.info("Submitted %s to %s as job %s", body.cmd, self.base_url, submitted.job_id)
         return submitted
+
+    def submit_checkout(self, commit: str) -> JobResult:
+        """Starts making a checkout of a full commit of the repository; the job prints a ``Checkout``."""
+        body = CheckoutRequest(
+            commit=commit,
+            repository=self.settings.repository,
+            run_id=self._lease.run_id if self._lease is not None else None,
+        )
+        return JobResult.model_validate_json(self._request("POST", "/checkouts", json=body.model_dump()).content)
 
     def jobs_of(self, run_id: str) -> list[JobSummary]:
         """The jobs of run ``run_id`` not yet collected (running, or finished with an unread result)."""

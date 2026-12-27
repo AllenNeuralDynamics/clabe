@@ -7,7 +7,7 @@ import os
 import re
 import time
 import uuid
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -37,6 +37,8 @@ class RemoteExecutor:
         poll_interval: Seconds between checks of a job; the client's by default.
         cwd: Working directory on the worker; the repository's by default.
         path_mapping: Local path prefixes to rewrite in commands, mapped to their location on the worker.
+        python_executable: The Python interpreter, there, of the environment commands run in; the repository's by
+            default.
     """
 
     def __init__(
@@ -46,13 +48,14 @@ class RemoteExecutor:
         poll_interval: float | None = None,
         cwd: str | None = None,
         path_mapping: Mapping[str, str] | None = None,
+        python_executable: str | None = None,
     ) -> None:
         self.client = client
         self.timeout = timeout
         self.poll_interval = poll_interval
         self.cwd = cwd
         self.path_mapping = dict(path_mapping or {})
-        self._python_executable: str | None = None
+        self._python_executable = python_executable
 
     @property
     def host(self) -> str | None:
@@ -104,20 +107,32 @@ class RemoteExecutor:
         result.check_returncode()
         return result
 
-    def run(self, command: Command[Any]) -> CommandResult:
-        """Runs the command on the worker and waits for it; inside a run its output shows as a live activity."""
+    def run(self, command: Command[Any], *, check: Callable[[], None] | None = None) -> CommandResult:
+        """Runs the command on the worker and waits for it; inside a run its output shows as a live activity.
+
+        ``check``: see `wait`.
+        """
         logger.info("Running on %s: %s", self.client.base_url, command.cmd)
         cmd = self._prepare(command)
         job_id = self.client.submit_command(cmd, cwd=self.cwd).job_id
         record_job(self.client, job_id, cmd)
-        return self.wait(job_id, _describe(cmd))
+        return self.wait(job_id, _describe(cmd), check=check)
 
-    def wait(self, job_id: str, description: str = "job") -> CommandResult:
-        """Waits for a job already on the worker (e.g. one a crashed launcher started) and returns its result."""
+    def wait(self, job_id: str, description: str = "job", *, check: Callable[[], None] | None = None) -> CommandResult:
+        """Waits for a job already on the worker (e.g. one a crashed launcher started) and returns its result.
+
+        ``check`` is called while waiting; when it raises, the job is stopped.
+        """
         with self._activity(f"{description} on {self.host}") as follow:
             started = time.monotonic()
             while True:
                 time.sleep(self._interval)
+                if check is not None:
+                    try:
+                        check()
+                    except BaseException:
+                        self.client.stop_job(job_id)
+                        raise
                 follow.poll(job_id)
                 result = self.client.get_result(job_id)
                 if result.status is not JobStatus.RUNNING:
