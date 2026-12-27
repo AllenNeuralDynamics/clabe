@@ -13,6 +13,7 @@ repo_name = "AllenNeuralDynamics/clabe"
 edit_uri = "edit/main/docs/"
 copyright = "Copyright &copy; 2026 Allen Institute for Neural Dynamics"
 extra_css = ["stylesheets/allen.css"]
+extra_javascript = ["javascripts/mermaid.js"]
 watch = ["src/clabe", "README.md", "examples"]
 
 nav = [
