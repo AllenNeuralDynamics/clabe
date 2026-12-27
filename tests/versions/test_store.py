@@ -253,6 +253,33 @@ class TestSettings:
         self._start(rig, sha)
         assert not copy.exists()
 
+    def test_each_side_may_declare_another_place(self, rig):
+        project = prod_files()["pyproject.toml"]
+        sha = rig.release(
+            "v1",
+            pyproject__toml=project.replace("local/clabe.yml", "./device.yml"),
+            __gitignore="/device.yml\nprepared.txt\n",
+        )
+        commit(rig.repository, {"pyproject.toml": project.replace("local/clabe.yml", "local/device.yml")})
+        _settings(rig, "a: 1", "local/device.yml")
+        checkout = self._start(rig, sha)
+        assert (checkout / "device.yml").read_text() == "a: 1"
+        assert not (checkout / "local").exists()
+
+    @pytest.mark.parametrize("ignore", ["prepared.txt\n", "/device.yml\nprepared.txt\n"])
+    def test_a_tracked_file_is_not_overwritten(self, rig, ignore):
+        project = prod_files()["pyproject.toml"].replace("local/clabe.yml", "device.yml")
+        sha = rig.release("v1", pyproject__toml=project, device__yml="own")
+        git(rig.repository, "checkout", "-q", "--detach", sha)
+        sha = commit(rig.repository, {".gitignore": ignore})
+        git(rig.repository, "checkout", "-q", "main")
+        _settings(rig)
+        with pytest.raises(VersionError, match="device.yml is not git-ignored"):
+            rig.prepare(sha)
+        checkout = rig.store().path(sha)
+        assert (checkout / "device.yml").read_text() == "own"
+        assert not git(checkout, "status", "--porcelain")
+
     @pytest.mark.parametrize("declared", ["", 'config = "local/other.yml"\n'])
     def test_a_version_that_declares_none_gets_it_as_the_default_file(self, rig, declared):
         sha = rig.release("v1", pyproject__toml='[tool.clabe]\nprepare = "prepare.py"\n')
