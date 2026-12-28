@@ -311,16 +311,16 @@ class CompositeStore(StoreBase):
     Routes each kind to a backend by record name, falling back to a default store.
 
     This is what composition buys over subclassing: a deployment keeping rigs and
-    tasks on a network share but trainer state in Dataverse is a routing table,
+    tasks on a network share but trainer state in the curriculum API is a routing table,
     not a class.
 
     Example:
         ```python
-        from clabe.aind.dataverse import DataverseStore
+        from clabe.aind.curriculum import CurriculumStore
 
         store = CompositeStore(
             default=LocalFileStore(root=VR_LIB),
-            routes={"trainer_state": DataverseStore()},
+            routes={"trainer_state": CurriculumStore()},
         )
         ```
     """
